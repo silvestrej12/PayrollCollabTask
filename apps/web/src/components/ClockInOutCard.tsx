@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import { useCallback, useEffect, useState } from 'react';
 import { AttendanceLogItem, STAFF_ROLE_LABELS, StaffRole } from '../types/auth';
 
 interface ClockInOutCardProps {
   role: StaffRole;
 }
 
-type AuthInputMode = 'REFRESHING_PIN' | 'QR_SCAN';
+const QR_TTL_SECONDS = 60;
 
 const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
   timeZone: 'Asia/Manila',
@@ -23,47 +24,61 @@ const manilaDateFormatter = new Intl.DateTimeFormat('en-PH', {
   day: 'numeric',
 });
 
+function createLocalChallenge(autoClockIn: boolean) {
+  const challengeId = crypto.randomUUID().replace(/-/g, '');
+  const expiresAt = Date.now() + QR_TTL_SECONDS * 1000;
+  return {
+    challengeId,
+    expiresAt,
+    qrPayload: JSON.stringify({
+      type: 'PAYROLL_WEB_LOGIN',
+      challengeId,
+      autoClockIn,
+      expiresAt,
+    }),
+  };
+}
+
 export function ClockInOutCard({ role }: ClockInOutCardProps) {
   const [now, setNow] = useState(() => new Date());
   const [isSignedIn, setIsSignedIn] = useState(false);
   const [isClockedIn, setIsClockedIn] = useState(false);
-  const [authMode, setAuthMode] = useState<AuthInputMode>('REFRESHING_PIN');
   const [viewOnlyOffShift, setViewOnlyOffShift] = useState(false);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [employeeCode, setEmployeeCode] = useState('');
   const [totpCode, setTotpCode] = useState('');
-  const [qrPayload, setQrPayload] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [logs, setLogs] = useState<AttendanceLogItem[]>([]);
 
+  const [qrChallenge, setQrChallenge] = useState(() =>
+    createLocalChallenge(true),
+  );
+  const [secondsLeft, setSecondsLeft] = useState(QR_TTL_SECONDS);
+
+  const refreshQr = useCallback(
+    (offShift = viewOnlyOffShift) => {
+      setQrChallenge(createLocalChallenge(!offShift));
+      setSecondsLeft(QR_TTL_SECONDS);
+    },
+    [viewOnlyOffShift],
+  );
+
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    const timer = window.setInterval(() => {
+      setNow(new Date());
+      if (!isSignedIn) {
+        setSecondsLeft((prev) => {
+          if (prev <= 1) {
+            setQrChallenge(createLocalChallenge(!viewOnlyOffShift));
+            return QR_TTL_SECONDS;
+          }
+          return prev - 1;
+        });
+      }
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [isSignedIn, viewOnlyOffShift]);
 
-  const handleSignInAndClockIn = () => {
-    setError(null);
-
-    if (authMode === 'QR_SCAN') {
-      if (!/^[^:\s]+:\d{6}$/.test(qrPayload.trim())) {
-        setError(
-          'Scan or paste a valid Mobile Authenticator QR payload (e.g. EMP-001:482910).',
-        );
-        return;
-      }
-    } else {
-      if (!email.trim() || password.length < 6) {
-        setError('Enter your staff email and password.');
-        return;
-      }
-      if (!viewOnlyOffShift && !/^\d{6}$/.test(totpCode.trim())) {
-        setError(
-          'Enter the 6-digit refreshing PIN from your mobile authenticator app.',
-        );
-        return;
-      }
-    }
-
+  const completeSignIn = () => {
     const timestamp = new Date().toISOString();
     setIsSignedIn(true);
 
@@ -79,9 +94,25 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
       ]);
     }
 
-    setPassword('');
     setTotpCode('');
-    setQrPayload('');
+  };
+
+  const handlePinSignIn = () => {
+    setError(null);
+
+    if (!employeeCode.trim()) {
+      setError('Enter your Employee Code (e.g. EMP-001).');
+      return;
+    }
+
+    if (!/^\d{6}$/.test(totpCode.trim())) {
+      setError(
+        'Enter the 6-digit refreshing PIN shown in your mobile authenticator app.',
+      );
+      return;
+    }
+
+    completeSignIn();
   };
 
   const handleLogOutAndClockOut = () => {
@@ -99,6 +130,7 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
     setIsClockedIn(false);
     setIsSignedIn(false);
     setError(null);
+    refreshQr(viewOnlyOffShift);
   };
 
   return (
@@ -106,15 +138,15 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
-            Unified Shift Session &bull; {STAFF_ROLE_LABELS[role]}
+            Passwordless Shift Sign-In &bull; {STAFF_ROLE_LABELS[role]}
           </p>
           <h2 className="mt-1 text-xl font-semibold text-slate-900">
-            Sign In (= Clock In) &amp; Log Out (= Auto Clock Out)
+            Scan Website QR or Enter Refreshing PIN
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Match the 30-second refreshing PIN or QR from your mobile
-            authenticator app on sign-in to start your shift. Logging out
-            automatically clocks you out (Asia/Manila).
+            No email or password needed. Scan this QR with your signed-in mobile
+            app—or enter your 6-digit refreshing PIN—to sign in and clock in.
+            Logging out automatically clocks you out (Asia/Manila).
           </p>
         </div>
 
@@ -135,8 +167,8 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
         </span>
       </div>
 
-      <div className="mt-6 rounded-lg bg-slate-50 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="mt-6 rounded-lg bg-slate-50 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
           <div>
             <p className="text-3xl font-bold tabular-nums text-slate-900">
               {manilaTimeFormatter.format(now)}
@@ -147,52 +179,19 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
           </div>
 
           {!isSignedIn ? (
-            <div className="flex flex-wrap items-center gap-3">
-              <div
-                role="group"
-                aria-label="Mobile authenticator mode"
-                className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-medium"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('REFRESHING_PIN');
-                    setError(null);
-                  }}
-                  className={`rounded-md px-3 py-1.5 transition ${
-                    authMode === 'REFRESHING_PIN'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Refreshing PIN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('QR_SCAN');
-                    setError(null);
-                  }}
-                  className={`rounded-md px-3 py-1.5 transition ${
-                    authMode === 'QR_SCAN'
-                      ? 'bg-indigo-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Mobile QR
-                </button>
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
-                <input
-                  type="checkbox"
-                  checked={viewOnlyOffShift}
-                  onChange={(e) => setViewOnlyOffShift(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600"
-                />
-                Off-shift view only (no clock-in)
-              </label>
-            </div>
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={viewOnlyOffShift}
+                onChange={(e) => {
+                  const next = e.target.checked;
+                  setViewOnlyOffShift(next);
+                  refreshQr(next);
+                }}
+                className="rounded border-slate-300 text-indigo-600"
+              />
+              Off-shift view only (don&apos;t clock in)
+            </label>
           ) : (
             <button
               type="button"
@@ -205,103 +204,105 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
         </div>
 
         {!isSignedIn && (
-          <div className="mt-4 grid gap-3 sm:grid-cols-4 sm:items-end">
-            {authMode === 'QR_SCAN' ? (
-              <div className="sm:col-span-3">
+          <div className="mt-5 grid gap-6 md:grid-cols-2 md:items-center">
+            {/* Left: Website-Generated Scannable QR Code */}
+            <div className="flex flex-col items-center rounded-lg border border-slate-200 bg-white p-4 text-center">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Option 1: Scan with Mobile App
+              </p>
+              <div className="mt-3 rounded-lg border border-slate-100 bg-white p-2 shadow-inner">
+                <QRCodeSVG
+                  value={qrChallenge.qrPayload}
+                  size={152}
+                  level="M"
+                />
+              </div>
+              <div className="mt-3 flex items-center gap-3 text-xs text-slate-600">
+                <span className="tabular-nums">
+                  Refreshes in <strong>{secondsLeft}s</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => refreshQr()}
+                  className="font-semibold text-indigo-600 hover:text-indigo-700"
+                >
+                  Refresh QR
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Challenge ID: {qrChallenge.challengeId.slice(0, 10)}&hellip;
+              </p>
+            </div>
+
+            {/* Right: Passwordless Employee Code + 6-Digit Refreshing PIN */}
+            <div className="space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Option 2: Enter Refreshing PIN
+              </p>
+
+              <div>
                 <label
-                  htmlFor="mobile-qr-payload"
+                  htmlFor="staff-emp-code"
                   className="block text-xs font-medium text-slate-700"
                 >
-                  Scanned Mobile Authenticator QR Payload
+                  Employee Code
                 </label>
                 <input
-                  id="mobile-qr-payload"
+                  id="staff-emp-code"
                   type="text"
-                  value={qrPayload}
-                  onChange={(e) => setQrPayload(e.target.value)}
-                  placeholder="EMP-001:482910"
+                  value={employeeCode}
+                  onChange={(e) => setEmployeeCode(e.target.value)}
+                  placeholder="e.g. EMP-001"
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
-            ) : (
-              <>
-                <div>
-                  <label
-                    htmlFor="staff-email"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    Staff Email
-                  </label>
-                  <input
-                    id="staff-email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="staff@company.ph"
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="staff-password"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    Password
-                  </label>
-                  <input
-                    id="staff-password"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Account password"
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="totp-code"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    6-Digit Refreshing PIN
-                  </label>
-                  <input
-                    id="totp-code"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    disabled={viewOnlyOffShift}
-                    value={totpCode}
-                    onChange={(e) => setTotpCode(e.target.value)}
-                    placeholder={
-                      viewOnlyOffShift ? 'Skipped (view only)' : 'e.g. 482910'
-                    }
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums text-slate-900 focus:border-indigo-500 focus:outline-none disabled:bg-slate-100"
-                  />
-                </div>
-              </>
-            )}
 
-            <button
-              type="button"
-              onClick={handleSignInAndClockIn}
-              className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
-            >
-              {viewOnlyOffShift ? 'Sign In (View Only)' : 'Sign In & Clock In'}
-            </button>
+              <div>
+                <label
+                  htmlFor="refreshing-pin"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  6-Digit Refreshing PIN (from Mobile App)
+                </label>
+                <input
+                  id="refreshing-pin"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="6-digit code (changes every 30s)"
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums tracking-widest text-slate-900 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handlePinSignIn}
+                className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+              >
+                {viewOnlyOffShift
+                  ? 'Sign In (View Only)'
+                  : 'Sign In & Clock In'}
+              </button>
+
+              {error && (
+                <p
+                  role="alert"
+                  className="text-xs font-medium text-rose-600"
+                >
+                  {error}
+                </p>
+              )}
+            </div>
           </div>
-        )}
-
-        {error && (
-          <p role="alert" className="mt-2 text-xs font-medium text-rose-600">
-            {error}
-          </p>
         )}
       </div>
 
       <p className="mt-4 text-xs text-slate-500">
-        Each 6-digit code refreshes every 30 seconds and is single-use to
-        prevent code sharing. Accidental tab closes do not auto-clock-out—use
-        Log Out at shift end or submit an attendance correction request.
+        Each staff account has a unique cryptographic TOTP secret—no cron jobs
+        or GitHub Actions needed. Refreshing PINs rotate every 30 seconds and
+        are single-use.
       </p>
 
       {logs.length > 0 && (

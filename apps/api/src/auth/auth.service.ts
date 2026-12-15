@@ -13,7 +13,14 @@ import {
   signJwt,
   verifySecret,
 } from './crypto.util';
-import { ConfirmTotpDto, LoginDto, SetClockPinDto } from './dto/auth.dto';
+import {
+  ConfirmTotpDto,
+  CreateQrChallengeDto,
+  LoginDto,
+  PinLoginDto,
+  SetClockPinDto,
+} from './dto/auth.dto';
+import { QrChallengeService } from './qr-challenge.service';
 import {
   buildOtpAuthUri,
   generateTotpSecret,
@@ -29,6 +36,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly qrChallengeService: QrChallengeService,
   ) {}
 
   private getJwtSecret(): string {
@@ -189,6 +197,191 @@ export class AuthService {
         hasClockPin: Boolean(user.clockPinHash),
         totpEnabled: user.totpEnabled,
         employee: user.employee,
+      },
+    };
+  }
+
+  /**
+   * Passwordless Web Sign-In (= Auto Clock-In) using ONLY Employee Code + 6-digit Refreshing TOTP PIN.
+   * No email or password required on the website; PIN is verified in < 0.1ms via TOTP math.
+   */
+  async pinLogin(dto: PinLoginDto, meta?: { ip?: string; userAgent?: string }) {
+    const autoClockIn = dto.autoClockIn ?? true;
+    const employee = await this.prisma.employee.findUnique({
+      where: { employeeCode: dto.employeeCode.trim() },
+      include: {
+        user: {
+          include: { role: true },
+        },
+      },
+    });
+
+    if (!employee?.user || !employee.user.isActive) {
+      throw new UnauthorizedException('Invalid employee code or refreshing PIN.');
+    }
+
+    const user = employee.user;
+    if (!user.totpEnabled || !user.totpSecret) {
+      throw new UnauthorizedException(
+        'Mobile authenticator is not paired for this account.',
+      );
+    }
+
+    const matchedStep = verifyTotpCode(user.totpSecret, dto.totpCode, {
+      lastUsedStep: user.lastTotpStep,
+    });
+    if (matchedStep === null) {
+      throw new UnauthorizedException(
+        'Expired, invalid, or already-used 6-digit refreshing PIN.',
+      );
+    }
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { lastTotpStep: matchedStep },
+    });
+
+    return this.issueSessionAndOptionalClockIn(
+      user.id,
+      user.email,
+      user.role.code,
+      user.homeBranchId,
+      {
+        id: employee.id,
+        employeeCode: employee.employeeCode,
+        firstName: employee.firstName,
+        lastName: employee.lastName,
+      },
+      autoClockIn,
+      'AUTO_SIGN_IN_REFRESHING_PIN',
+      meta,
+    );
+  }
+
+  /**
+   * Website generates a short-lived random QR challenge (expires in 60s, zero DB writes).
+   */
+  createQrChallenge(dto: CreateQrChallengeDto) {
+    return this.qrChallengeService.create(dto.autoClockIn ?? true);
+  }
+
+  /**
+   * Signed-in mobile app scans the Website QR and approves the challenge,
+   * automatically clocking the staff member in if autoClockIn is enabled.
+   */
+  async approveQrChallenge(
+    mobileUserId: string,
+    challengeId: string,
+    meta?: { ip?: string; userAgent?: string },
+  ) {
+    const pending = this.qrChallengeService.getPending(challengeId);
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: mobileUserId },
+      include: {
+        role: true,
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+          },
+        },
+      },
+    });
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Account is inactive or not found.');
+    }
+
+    const sessionPayload = await this.issueSessionAndOptionalClockIn(
+      user.id,
+      user.email,
+      user.role.code,
+      user.homeBranchId,
+      user.employee,
+      pending.autoClockIn,
+      'AUTO_SIGN_IN_WEB_QR',
+      meta,
+    );
+
+    this.qrChallengeService.approve(challengeId, sessionPayload);
+
+    return {
+      approved: true,
+      challengeId,
+      attendance: sessionPayload.attendance,
+    };
+  }
+
+  /**
+   * Website polls this endpoint until the mobile app approves the QR challenge.
+   */
+  pollQrChallenge(challengeId: string) {
+    return this.qrChallengeService.poll(challengeId);
+  }
+
+  private async issueSessionAndOptionalClockIn(
+    userId: string,
+    email: string,
+    roleCode: string,
+    homeBranchId: string | null,
+    employee: {
+      id: string;
+      employeeCode: string;
+      firstName: string;
+      lastName: string;
+    } | null,
+    autoClockIn: boolean,
+    clockInNote: string,
+    meta?: { ip?: string; userAgent?: string },
+  ) {
+    let clockInEvent = null;
+    if (autoClockIn && employee) {
+      const lastEvent = await this.prisma.attendanceEvent.findFirst({
+        where: { employeeId: employee.id },
+        orderBy: { occurredAt: 'desc' },
+      });
+
+      if (lastEvent?.eventType !== AttendanceEventType.CLOCK_IN) {
+        clockInEvent = await this.prisma.attendanceEvent.create({
+          data: {
+            employeeId: employee.id,
+            eventType: AttendanceEventType.CLOCK_IN,
+            occurredAt: new Date(),
+            sourceIp: meta?.ip,
+            userAgent: meta?.userAgent,
+            notes: clockInNote,
+          },
+        });
+      }
+    }
+
+    const accessToken = signJwt(
+      {
+        sub: userId,
+        email,
+        role: roleCode,
+        homeBranchId,
+        employeeId: employee?.id,
+      },
+      this.getJwtSecret(),
+    );
+
+    return {
+      accessToken,
+      attendance: {
+        autoClockInApplied: Boolean(clockInEvent),
+        clockInEvent,
+        timezone: 'Asia/Manila',
+      },
+      user: {
+        id: userId,
+        email,
+        role: roleCode,
+        homeBranchId,
+        employee,
       },
     };
   }

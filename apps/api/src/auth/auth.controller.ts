@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Param,
   Post,
   Req,
   UnauthorizedException,
@@ -10,7 +11,13 @@ import {
 import type { Request } from 'express';
 import { AuthenticatedUser } from '../common/guards/roles.guard';
 import { AuthService } from './auth.service';
-import { ConfirmTotpDto, LoginDto, SetClockPinDto } from './dto/auth.dto';
+import {
+  ConfirmTotpDto,
+  CreateQrChallengeDto,
+  LoginDto,
+  PinLoginDto,
+  SetClockPinDto,
+} from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 interface AuthenticatedRequest extends Request {
@@ -38,6 +45,52 @@ export class AuthController {
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });
+  }
+
+  /**
+   * Passwordless Web Sign-In (= Auto Clock-In) with Employee Code + 6-digit Refreshing PIN.
+   */
+  @Post('pin-login')
+  pinLogin(@Req() req: Request, @Body() dto: PinLoginDto) {
+    return this.authService.pinLogin(dto, {
+      ip: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+  }
+
+  /**
+   * Website creates a 60-second random QR login challenge to display on screen.
+   */
+  @Post('qr-challenge')
+  createQrChallenge(@Body() dto: CreateQrChallengeDto) {
+    return this.authService.createQrChallenge(dto);
+  }
+
+  /**
+   * Website polls this endpoint until the mobile app scans & approves the QR.
+   */
+  @Get('qr-challenge/:challengeId')
+  pollQrChallenge(@Param('challengeId') challengeId: string) {
+    return this.authService.pollQrChallenge(challengeId);
+  }
+
+  /**
+   * Signed-in Mobile App scans the Website QR and approves login + auto clock-in.
+   */
+  @Post('qr-challenge/:challengeId/approve')
+  @UseGuards(JwtAuthGuard)
+  approveQrChallenge(
+    @Req() req: AuthenticatedRequest,
+    @Param('challengeId') challengeId: string,
+  ) {
+    return this.authService.approveQrChallenge(
+      this.requireUser(req).id,
+      challengeId,
+      {
+        ip: req.ip,
+        userAgent: req.get('user-agent'),
+      },
+    );
   }
 
   /**

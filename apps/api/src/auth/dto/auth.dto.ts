@@ -52,6 +52,27 @@ export class ConfirmTotpDto {
   totpCode: string;
 }
 
+export class PinLoginDto {
+  @IsString()
+  employeeCode: string;
+
+  @IsString()
+  @Matches(/^\d{6}$/, {
+    message: 'Refreshing PIN must be 6 numeric digits from your mobile app.',
+  })
+  totpCode: string;
+
+  @IsOptional()
+  @IsBoolean()
+  autoClockIn?: boolean;
+}
+
+export class CreateQrChallengeDto {
+  @IsOptional()
+  @IsBoolean()
+  autoClockIn?: boolean;
+}
+
 export class SetClockPinDto {
   @IsString()
   @MinLength(6)
