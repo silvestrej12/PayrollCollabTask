@@ -160,6 +160,12 @@ model User {
   id                 String               @id @default(uuid())
   email              String               @unique
   passwordHash       String
+  clockPinHash       String?
+  totpSecret         String?
+  totpEnabled        Boolean              @default(false)
+  lastTotpStep       Int?
+  failedPinAttempts  Int                  @default(0)
+  pinLockedUntil     DateTime?            @db.Timestamptz(6)
   roleId             String
   role               Role                 @relation(fields: [roleId], references: [id])
   homeBranchId       String?

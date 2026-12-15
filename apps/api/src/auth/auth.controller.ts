@@ -1,0 +1,85 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Post,
+  Req,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { AuthenticatedUser } from '../common/guards/roles.guard';
+import { AuthService } from './auth.service';
+import { ConfirmTotpDto, LoginDto, SetClockPinDto } from './dto/auth.dto';
+import { JwtAuthGuard } from './guards/jwt-auth.guard';
+
+interface AuthenticatedRequest extends Request {
+  user?: AuthenticatedUser;
+}
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  private requireUser(req: AuthenticatedRequest): AuthenticatedUser {
+    if (!req.user) {
+      throw new UnauthorizedException('Authentication required.');
+    }
+    return req.user;
+  }
+
+  /**
+   * Sign-In (= Automatic Clock-In by default).
+   * Accepts Mobile Authenticator QR payload or Email + Password + 6-digit refreshing TOTP code.
+   */
+  @Post('login')
+  login(@Req() req: Request, @Body() dto: LoginDto) {
+    return this.authService.login(dto, {
+      ip: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+  }
+
+  /**
+   * Log-Out (= Automatic Clock-Out).
+   */
+  @Post('logout')
+  @UseGuards(JwtAuthGuard)
+  logout(@Req() req: AuthenticatedRequest) {
+    const user = this.requireUser(req);
+    return this.authService.logout(user.id, {
+      ip: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+  }
+
+  @Get('me')
+  @UseGuards(JwtAuthGuard)
+  getMe(@Req() req: AuthenticatedRequest) {
+    return this.authService.getMe(this.requireUser(req).id);
+  }
+
+  @Post('totp/enroll')
+  @UseGuards(JwtAuthGuard)
+  enrollTotp(@Req() req: AuthenticatedRequest) {
+    return this.authService.enrollTotp(this.requireUser(req).id);
+  }
+
+  @Post('totp/confirm')
+  @UseGuards(JwtAuthGuard)
+  confirmTotp(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ConfirmTotpDto,
+  ) {
+    return this.authService.confirmTotp(this.requireUser(req).id, dto);
+  }
+
+  @Post('pin')
+  @UseGuards(JwtAuthGuard)
+  setClockPin(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: SetClockPinDto,
+  ) {
+    return this.authService.setClockPin(this.requireUser(req).id, dto);
+  }
+}

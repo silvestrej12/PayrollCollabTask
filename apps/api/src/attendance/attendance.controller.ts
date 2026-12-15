@@ -9,6 +9,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { ALL_STAFF_ROLES, Role } from '../common/enums/role.enum';
 import { BranchScopeGuard } from '../common/guards/branch-scope.guard';
@@ -17,6 +18,7 @@ import { AttendanceService } from './attendance.service';
 import {
   ClockActionDto,
   CreateAttendanceCorrectionDto,
+  QuickClockDto,
   ReviewAttendanceCorrectionDto,
 } from './dto/attendance.dto';
 
@@ -25,7 +27,6 @@ interface AuthenticatedRequest extends Request {
 }
 
 @Controller('attendance')
-@UseGuards(RolesGuard, BranchScopeGuard)
 export class AttendanceController {
   constructor(private readonly attendanceService: AttendanceService) {}
 
@@ -36,7 +37,19 @@ export class AttendanceController {
     return req.user;
   }
 
+  /**
+   * Fast shared-device / kiosk punch-in & punch-out using employeeCode + PIN or Password.
+   */
+  @Post('quick-clock')
+  quickClock(@Req() req: Request, @Body() dto: QuickClockDto) {
+    return this.attendanceService.quickClock(dto, {
+      ip: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+  }
+
   @Post('clock-in')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
   @Roles(...ALL_STAFF_ROLES)
   clockIn(@Req() req: AuthenticatedRequest, @Body() dto: ClockActionDto) {
     const user = this.requireUser(req);
@@ -47,6 +60,7 @@ export class AttendanceController {
   }
 
   @Post('clock-out')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
   @Roles(...ALL_STAFF_ROLES)
   clockOut(@Req() req: AuthenticatedRequest, @Body() dto: ClockActionDto) {
     const user = this.requireUser(req);
@@ -57,6 +71,7 @@ export class AttendanceController {
   }
 
   @Get('me')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
   @Roles(...ALL_STAFF_ROLES)
   getMyAttendance(@Req() req: AuthenticatedRequest) {
     const user = this.requireUser(req);
@@ -64,6 +79,7 @@ export class AttendanceController {
   }
 
   @Post('corrections')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
   @Roles(...ALL_STAFF_ROLES)
   submitCorrection(
     @Req() req: AuthenticatedRequest,
@@ -74,6 +90,7 @@ export class AttendanceController {
   }
 
   @Post('corrections/:id/review')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
   @Roles(Role.OWNER, Role.BRANCH_MANAGER)
   reviewCorrection(
     @Req() req: AuthenticatedRequest,
