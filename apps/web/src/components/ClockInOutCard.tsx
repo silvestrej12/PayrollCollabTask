@@ -23,7 +23,8 @@ interface QrChallengeState {
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
-const QR_TTL_SECONDS = 60;
+const QR_DURATION_OPTIONS = [30, 60, 120] as const;
+type QrDurationSeconds = (typeof QR_DURATION_OPTIONS)[number];
 
 const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
   timeZone: 'Asia/Manila',
@@ -41,9 +42,12 @@ const manilaDateFormatter = new Intl.DateTimeFormat('en-PH', {
   day: 'numeric',
 });
 
-function createFallbackChallenge(autoClockIn: boolean): QrChallengeState {
+function createFallbackChallenge(
+  autoClockIn: boolean,
+  durationSeconds: number,
+): QrChallengeState {
   const challengeId = crypto.randomUUID().replace(/-/g, '');
-  const expiresAt = Date.now() + QR_TTL_SECONDS * 1000;
+  const expiresAt = Date.now() + durationSeconds * 1000;
   return {
     challengeId,
     expiresAt,
@@ -65,10 +69,11 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [qrDuration, setQrDuration] = useState<QrDurationSeconds>(60);
   const [qrChallenge, setQrChallenge] = useState<QrChallengeState>(() =>
-    createFallbackChallenge(true),
+    createFallbackChallenge(true, 60),
   );
-  const [secondsLeft, setSecondsLeft] = useState(QR_TTL_SECONDS);
+  const [secondsLeft, setSecondsLeft] = useState<number>(60);
 
   const completeSignIn = useCallback(
     (token: string | null, code: string, autoClockedIn: boolean) => {
@@ -95,12 +100,18 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
   );
 
   const requestNewQrChallenge = useCallback(
-    async (offShift = viewOnlyOffShift) => {
+    async (
+      offShift = viewOnlyOffShift,
+      durationSeconds: number = qrDuration,
+    ) => {
       try {
         const res = await fetch(`${API_BASE}/auth/qr-challenge`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ autoClockIn: !offShift }),
+          body: JSON.stringify({
+            autoClockIn: !offShift,
+            ttlSeconds: durationSeconds,
+          }),
         });
 
         if (!res.ok) {
@@ -120,17 +131,17 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
           expiresAt: new Date(data.expiresAt).getTime(),
           source: 'supabase',
         });
-        setSecondsLeft(data.ttlSeconds ?? QR_TTL_SECONDS);
+        setSecondsLeft(data.ttlSeconds ?? durationSeconds);
       } catch {
-        setQrChallenge(createFallbackChallenge(!offShift));
-        setSecondsLeft(QR_TTL_SECONDS);
+        setQrChallenge(createFallbackChallenge(!offShift, durationSeconds));
+        setSecondsLeft(durationSeconds);
       }
     },
-    [viewOnlyOffShift],
+    [viewOnlyOffShift, qrDuration],
   );
 
   useEffect(() => {
-    void requestNewQrChallenge(false);
+    void requestNewQrChallenge(false, 60);
   }, [requestNewQrChallenge]);
 
   useEffect(() => {
@@ -138,14 +149,14 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
       setNow(new Date());
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          void requestNewQrChallenge(viewOnlyOffShift);
-          return QR_TTL_SECONDS;
+          void requestNewQrChallenge(viewOnlyOffShift, qrDuration);
+          return qrDuration;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [viewOnlyOffShift, requestNewQrChallenge]);
+  }, [viewOnlyOffShift, qrDuration, requestNewQrChallenge]);
 
   // Listen for instant Supabase Realtime approval + polling fallback
   useEffect(() => {
@@ -224,13 +235,13 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
     setError(null);
 
     if (!employeeCode.trim()) {
-      setError('Please enter your Employee Code (e.g. EMP-001).');
+      setError('Please enter your employee code (e.g. EMP-001).');
       return;
     }
 
     if (!/^\d{6}$/.test(totpCode.trim())) {
       setError(
-        'Please enter the 6-digit refreshing PIN shown in your mobile authenticator app.',
+        'Please enter the 6-digit refreshing PIN shown in your mobile companion app.',
       );
       return;
     }
@@ -279,92 +290,140 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
     }
   };
 
+  const progressPct = Math.max(
+    0,
+    Math.min(100, Math.round((secondsLeft / qrDuration) * 100)),
+  );
+
   return (
     <div className="grid min-h-screen w-full lg:grid-cols-2">
-      {/* Left Half: Full-Height Brand, Live PST Clock & Scannable Website QR */}
-      <section className="flex flex-col justify-between bg-slate-900 px-8 py-12 text-white sm:px-14 lg:px-16 lg:py-16">
+      {/* Left Half: Paylo Deep Navy Brand, Live PST Clock & Scannable Website QR */}
+      <section className="flex flex-col justify-between bg-navy px-8 py-12 text-white sm:px-14 lg:px-16 lg:py-16">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-widest text-indigo-400">
-              Payroll &amp; Basic Accounting
-            </p>
-            <p className="mt-1 text-base text-slate-300">
-              Multi-Branch Philippine Small Business System
-            </p>
+          <div className="flex items-center gap-3.5">
+            <div
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-violet text-xl font-extrabold text-violet-ink"
+              aria-hidden="true"
+            >
+              P
+            </div>
+            <div>
+              <p className="text-xl font-extrabold leading-tight tracking-tight text-white">
+                Paylo
+              </p>
+              <p className="text-base text-white/75">
+                Payroll &amp; basic accounting
+              </p>
+            </div>
           </div>
 
-          <span
-            className={`inline-flex items-center rounded-full px-4 py-1.5 text-sm font-medium ${
-              isSupabaseConfigured
-                ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30'
-                : 'bg-slate-800 text-slate-300 ring-1 ring-slate-700'
-            }`}
-          >
-            {isSupabaseConfigured ? 'Supabase Realtime Connected' : 'Local Demo Mode'}
+          <span className="inline-flex items-center rounded-full bg-white/15 px-4 py-1.5 text-sm font-semibold text-white">
+            {isSupabaseConfigured ? 'Supabase Realtime ready' : 'Local demo mode'}
           </span>
         </div>
 
         <div className="my-12 flex flex-col items-center text-center">
-          <p className="text-base font-medium text-indigo-300">
+          <p className="text-base font-semibold text-violet">
             Philippine Standard Time (Asia/Manila)
           </p>
-          <p className="mt-2 text-5xl font-bold tabular-nums tracking-tight text-white xl:text-6xl">
+          <p className="mt-2 text-5xl font-extrabold tabular-nums tracking-tight text-white xl:text-6xl">
             {manilaTimeFormatter.format(now)}
           </p>
-          <p className="mt-2 text-lg text-slate-300">
+          <p className="mt-2 text-lg text-white/80">
             {manilaDateFormatter.format(now)}
           </p>
 
-          <div className="mt-10 flex flex-col items-center rounded-2xl bg-white p-6 text-slate-900 shadow-2xl">
-            <p className="text-sm font-semibold uppercase tracking-wider text-slate-600">
-              Scan with Mobile App to Sign In
+          <div className="mt-10 flex w-full max-w-sm flex-col items-center rounded-card bg-surface p-7 text-ink shadow-paylo">
+            <p className="text-base font-bold text-ink">
+              Scan with mobile app to sign in
             </p>
             <div className="mt-4">
               <QRCodeSVG value={qrChallenge.qrPayload} size={224} level="M" />
             </div>
-            <div className="mt-5 flex items-center gap-5 text-base text-slate-700">
+
+            {/* Smooth QR Refresh Duration Progress Bar */}
+            <div className="mt-5 h-2.5 w-full overflow-hidden rounded-full bg-bg">
+              <div
+                className="h-full rounded-full bg-violet-strong transition-all duration-700 ease-linear"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+
+            <div className="mt-4 flex w-full items-center justify-between gap-4 text-base text-ink">
               <span className="tabular-nums">
-                Refreshes in <strong>{secondsLeft}s</strong>
+                Refreshes in <strong>{secondsLeft}s</strong> / {qrDuration}s
               </span>
               <button
                 type="button"
-                onClick={() => void requestNewQrChallenge()}
-                className="font-semibold text-indigo-600 underline-offset-4 hover:text-indigo-700 hover:underline"
+                onClick={() =>
+                  void requestNewQrChallenge(viewOnlyOffShift, qrDuration)
+                }
+                className="font-bold text-royal underline-offset-4 hover:underline"
               >
-                Refresh QR
+                Refresh now
               </button>
+            </div>
+
+            <div className="mt-4 flex w-full items-center justify-between border-t border-border pt-4 text-base text-muted">
+              <span className="font-semibold">QR duration</span>
+              <div
+                role="group"
+                aria-label="QR refresh duration"
+                className="inline-flex rounded-input border border-border bg-bg p-1"
+              >
+                {QR_DURATION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      setQrDuration(opt);
+                      void requestNewQrChallenge(viewOnlyOffShift, opt);
+                    }}
+                    className={`rounded-[8px] px-3 py-1 text-sm font-bold transition ${
+                      qrDuration === opt
+                        ? 'bg-navy text-white'
+                        : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    {opt}s
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
 
-        <p className="text-center text-base text-slate-400 lg:text-left">
+        <p className="text-center text-base text-white/75 lg:text-left">
           Signing in starts your shift automatically. Logging out clocks you out
           automatically.
         </p>
       </section>
 
       {/* Right Half: Full-Height Spacious Refreshing PIN Sign-In Form */}
-      <section className="flex flex-col justify-center bg-white px-8 py-12 sm:px-14 lg:px-20 lg:py-16">
+      <section className="flex flex-col justify-center bg-surface px-8 py-12 sm:px-14 lg:px-20 lg:py-16">
         <div className="mx-auto w-full max-w-xl">
-          <p className="text-sm font-semibold uppercase tracking-widest text-indigo-600">
-            Passwordless Staff Sign-In
+          <p className="text-base font-bold text-royal">
+            Passwordless staff sign-in
           </p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-            Sign In &amp; Start Shift
+          <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">
+            Sign in and start shift
           </h1>
-          <p className="mt-3 text-lg leading-relaxed text-slate-600">
-            No email or password required. Scan the QR code on the left with
-            your mobile app, or enter your Employee Code and 6-digit refreshing
+          <p className="mt-3 text-lg leading-relaxed text-muted">
+            No email or password needed. Scan the QR code on the left with your
+            Paylo mobile app, or enter your employee code and 6-digit refreshing
             PIN below.
           </p>
 
-          <form onSubmit={(e) => void handlePinSignIn(e)} className="mt-10 space-y-6">
+          <form
+            onSubmit={(e) => void handlePinSignIn(e)}
+            className="mt-10 space-y-6"
+          >
             <div>
               <label
                 htmlFor="staff-emp-code"
-                className="block text-base font-semibold text-slate-800"
+                className="block text-base font-bold text-ink"
               >
-                Employee Code
+                Employee code
               </label>
               <input
                 id="staff-emp-code"
@@ -373,16 +432,16 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
                 value={employeeCode}
                 onChange={(e) => setEmployeeCode(e.target.value)}
                 placeholder="e.g. EMP-001"
-                className="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-3.5 text-lg text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+                className="mt-2 w-full rounded-input border border-border bg-bg px-4 py-3.5 text-lg text-ink placeholder:text-muted/70 focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
               />
             </div>
 
             <div>
               <label
                 htmlFor="refreshing-pin"
-                className="block text-base font-semibold text-slate-800"
+                className="block text-base font-bold text-ink"
               >
-                6-Digit Refreshing PIN (from Mobile App)
+                6-digit refreshing PIN (from mobile app)
               </label>
               <input
                 id="refreshing-pin"
@@ -393,23 +452,23 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value)}
                 placeholder="000000"
-                className="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 px-4 py-4 text-2xl font-semibold tabular-nums tracking-[0.35em] text-slate-900 placeholder:tracking-[0.35em] placeholder:text-slate-400 focus:border-indigo-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+                className="mt-2 w-full rounded-input border border-border bg-bg px-4 py-4 text-2xl font-bold tabular-nums tracking-[0.35em] text-ink placeholder:tracking-[0.35em] placeholder:text-muted/60 focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
               />
-              <p className="mt-2 text-sm text-slate-500">
+              <p className="mt-2 text-base text-muted">
                 Codes rotate every 30 seconds and are single-use per account.
               </p>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-base font-medium text-slate-700">
+            <label className="flex cursor-pointer items-center gap-3 rounded-input border border-border bg-bg px-4 py-3.5 text-base font-semibold text-ink">
               <input
                 type="checkbox"
                 checked={viewOnlyOffShift}
                 onChange={(e) => {
                   const next = e.target.checked;
                   setViewOnlyOffShift(next);
-                  void requestNewQrChallenge(next);
+                  void requestNewQrChallenge(next, qrDuration);
                 }}
-                className="h-5 w-5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+                className="h-5 w-5 rounded border-border text-royal focus:ring-royal"
               />
               Off-shift view only (sign in without clocking in)
             </label>
@@ -417,7 +476,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
             {error && (
               <div
                 role="alert"
-                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-base font-medium text-rose-700"
+                className="rounded-input bg-error-bg px-4 py-3.5 text-base font-semibold text-error-fg"
               >
                 {error}
               </div>
@@ -426,18 +485,18 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full rounded-xl bg-indigo-600 px-6 py-4 text-lg font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2 disabled:bg-slate-400"
+              className="w-full rounded-btn bg-violet px-6 py-4 text-lg font-extrabold text-violet-ink shadow-paylo transition hover:brightness-95 focus:outline-none focus:ring-[3px] focus:ring-royal/40 disabled:opacity-60"
             >
               {submitting
                 ? 'Verifying PIN...'
                 : viewOnlyOffShift
-                  ? 'Sign In (View Only)'
-                  : 'Sign In & Clock In'}
+                  ? 'Sign in (view only)'
+                  : 'Sign in and clock in'}
             </button>
           </form>
 
-          <p className="mt-8 text-sm leading-relaxed text-slate-500">
-            All 5 staff roles (Owner, Accountant, Payroll Officer, Branch
+          <p className="mt-8 text-base leading-relaxed text-muted">
+            All five staff roles (Owner, Accountant, Payroll Officer, Branch
             Manager, and Employee) use this shift sign-in. Accounts and QR
             challenges are backed by Supabase PostgreSQL with Row Level
             Security.

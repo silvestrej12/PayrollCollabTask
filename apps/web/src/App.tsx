@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ClockInOutCard,
   SignedInSession,
@@ -7,6 +7,14 @@ import { AttendanceLogItem, STAFF_ROLE_LABELS, StaffRole } from './types/auth';
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
+
+type NavSection =
+  | 'dashboard'
+  | 'people'
+  | 'payroll'
+  | 'time'
+  | 'reports'
+  | 'settings';
 
 const ALL_ROLES: StaffRole[] = [
   'OWNER',
@@ -19,14 +27,76 @@ const ALL_ROLES: StaffRole[] = [
 const ROLE_SCOPE_NOTES: Record<StaffRole, string> = {
   OWNER: 'All branches — approved payrolls are locked from direct editing.',
   ACCOUNTANT:
-    'All branches — approves payroll & accounting entries; attendance editing is blocked.',
+    'All branches — approves payroll and journal entries; attendance editing is blocked.',
   PAYROLL_OFFICER:
     'All branches — computes payroll runs; cannot approve own prepared runs.',
-  BRANCH_MANAGER:
-    'Strictly scoped to assigned home branch — manages staff attendance, OT, and leave.',
-  EMPLOYEE:
-    'Strictly scoped to personal records — views own attendance history, leave, and payslips.',
+  BRANCH_MANAGER: 'Scoped strictly to assigned home branch.',
+  EMPLOYEE: 'Scoped strictly to personal attendance records and payslips.',
 };
+
+const NAV_ITEMS: { id: NavSection; label: string }[] = [
+  { id: 'dashboard', label: 'Dashboard' },
+  { id: 'people', label: 'People' },
+  { id: 'payroll', label: 'Payroll' },
+  { id: 'time', label: 'Time' },
+  { id: 'reports', label: 'Reports' },
+  { id: 'settings', label: 'Settings' },
+];
+
+const PAYROLL_COST_HISTORY = [
+  { month: 'Jul', amount: 412000, label: '₱412k' },
+  { month: 'Aug', amount: 428500, label: '₱428.5k' },
+  { month: 'Sep', amount: 441000, label: '₱441k' },
+  { month: 'Oct', amount: 452800, label: '₱452.8k' },
+  { month: 'Nov', amount: 467300, label: '₱467.3k' },
+  { month: 'Dec', amount: 482300, label: '₱482.3k', isCurrent: true },
+];
+
+const RECENT_PAYSLIPS = [
+  {
+    id: 'EMP-001',
+    initials: 'MC',
+    name: 'Maria Clara Santos',
+    role: 'Store supervisor',
+    period: 'Dec 1 – 15, 2026',
+    netPay: '₱18,450.00',
+    status: 'Paid' as const,
+  },
+  {
+    id: 'EMP-014',
+    initials: 'JR',
+    name: 'Jose Reyes',
+    role: 'Cashier',
+    period: 'Dec 1 – 15, 2026',
+    netPay: '₱12,180.50',
+    status: 'Pending' as const,
+  },
+  {
+    id: 'EMP-022',
+    initials: 'AL',
+    name: 'Ana Lim',
+    role: 'Inventory clerk',
+    period: 'Dec 1 – 15, 2026',
+    netPay: '₱13,920.00',
+    status: 'Paid' as const,
+  },
+  {
+    id: 'EMP-031',
+    initials: 'CD',
+    name: 'Carlo Dizon',
+    role: 'Delivery rider',
+    period: 'Dec 1 – 15, 2026',
+    netPay: '₱11,640.25',
+    status: 'Pending' as const,
+  },
+];
+
+const RUN_STEPS = [
+  { label: 'Hours imported', state: 'complete' as const },
+  { label: 'Taxes calculated', state: 'complete' as const },
+  { label: 'Approvals', state: 'current' as const },
+  { label: 'Pay out', state: 'upcoming' as const },
+];
 
 const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
   timeZone: 'Asia/Manila',
@@ -39,6 +109,9 @@ const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
 export function App() {
   const [session, setSession] = useState<SignedInSession | null>(null);
   const [activeRole, setActiveRole] = useState<StaffRole>('OWNER');
+  const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [payrollSubmitted, setPayrollSubmitted] = useState(false);
   const [logs, setLogs] = useState<AttendanceLogItem[]>([]);
 
   const handleSignedIn = (
@@ -73,43 +146,130 @@ export function App() {
     setSession(null);
   };
 
-  // Full-page Sign-In experience when signed out
+  const filteredPayslips = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return RECENT_PAYSLIPS;
+    return RECENT_PAYSLIPS.filter(
+      (item) =>
+        item.name.toLowerCase().includes(query) ||
+        item.id.toLowerCase().includes(query) ||
+        item.role.toLowerCase().includes(query),
+    );
+  }, [searchQuery]);
+
+  // Full-page Paylo Sign-In experience when signed out
   if (!session) {
     return <ClockInOutCard onSignedIn={handleSignedIn} />;
   }
 
+  const maxChartAmount = 600000;
+
   return (
-    <div className="min-h-screen w-full bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-6 px-6 py-5 sm:px-10">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">
-              Payroll &amp; Basic Accounting
-            </h1>
-            <p className="mt-1 text-base text-slate-600">
-              Signed in as <strong>{session.employeeCode}</strong> &bull;{' '}
-              {STAFF_ROLE_LABELS[activeRole]}
-            </p>
+    <div className="min-h-screen bg-bg text-ink md:flex">
+      {/* 240px Deep Navy Sidebar (Desktop) */}
+      <aside className="hidden w-[240px] shrink-0 flex-col justify-between bg-navy px-4 py-6 text-white md:flex">
+        <div>
+          {/* Paylo Brand Mark */}
+          <div className="flex items-center gap-3 px-2">
+            <div
+              className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-violet text-lg font-extrabold text-violet-ink"
+              aria-hidden="true"
+            >
+              P
+            </div>
+            <div>
+              <span className="block text-lg font-extrabold leading-tight tracking-tight text-white">
+                Paylo
+              </span>
+              <span className="block text-sm text-white/75">
+                Payroll &amp; books
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
+          <nav aria-label="Primary navigation" className="mt-8 space-y-1.5">
+            {NAV_ITEMS.map((item) => {
+              const isActive = activeNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveNav(item.id)}
+                  className={`relative flex w-full items-center rounded-input px-4 py-3 text-left text-base font-semibold transition ${
+                    isActive
+                      ? 'bg-white/12 text-white'
+                      : 'text-white/75 hover:bg-white/5 hover:text-white'
+                  }`}
+                >
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-1.5 left-0 top-1.5 w-1 rounded-r-full bg-violet"
+                    />
+                  )}
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Cutoff Reminder Card */}
+        <div className="rounded-[12px] bg-white/10 p-4">
+          <p className="text-sm font-semibold text-white">Cutoff in 3 days</p>
+          <p className="mt-1 text-sm text-white/75">
+            Dec 1 – 15 semi-monthly run
+          </p>
+          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/20">
+            <div className="h-full w-3/4 rounded-full bg-violet" />
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col pb-20 md:pb-0">
+        {/* Top Bar */}
+        <header className="sticky top-0 z-20 flex min-h-[72px] flex-wrap items-center justify-between gap-4 border-b border-border bg-surface px-5 py-3 md:px-8">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            {/* Mobile Brand Mark */}
+            <div
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-navy text-base font-extrabold text-violet md:hidden"
+              aria-hidden="true"
+            >
+              P
+            </div>
+
+            <div className="relative w-full max-w-sm">
+              <label htmlFor="paylo-search" className="sr-only">
+                Search employees or payslips
+              </label>
+              <input
+                id="paylo-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search employees, payslips..."
+                className="h-11 w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/40"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
             <span
-              className={`inline-flex items-center rounded-full px-4 py-1.5 text-sm font-semibold ${
+              className={`inline-flex items-center rounded-full px-3.5 py-1.5 text-sm font-bold ${
                 session.isClockedIn
-                  ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                  : 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
+                  ? 'bg-paid-bg text-paid-fg'
+                  : 'bg-pending-bg text-pending-fg'
               }`}
             >
-              {session.isClockedIn
-                ? 'On Shift (Clocked In)'
-                : 'Off-Shift (View Only)'}
+              {session.isClockedIn ? 'On shift (clocked in)' : 'View only'}
             </span>
 
             <select
               aria-label="Preview role"
               value={activeRole}
               onChange={(e) => setActiveRole(e.target.value as StaffRole)}
-              className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-base font-medium text-slate-800"
+              className="h-11 rounded-input border border-border bg-surface px-3.5 text-base font-semibold text-ink focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
             >
               {ALL_ROLES.map((role) => (
                 <option key={role} value={role}>
@@ -121,82 +281,422 @@ export function App() {
             <button
               type="button"
               onClick={() => void handleLogOut()}
-              className="rounded-xl bg-slate-900 px-5 py-2.5 text-base font-semibold text-white transition hover:bg-slate-800"
+              className="h-11 rounded-btn bg-navy px-5 text-base font-bold text-white transition hover:brightness-110"
             >
-              {session.isClockedIn ? 'Log Out & Auto Clock Out' : 'Log Out'}
+              {session.isClockedIn ? 'Log out & clock out' : 'Log out'}
             </button>
           </div>
-        </div>
-      </header>
+        </header>
 
-      <main className="mx-auto max-w-7xl space-y-8 px-6 py-10 sm:px-10">
-        <div className="rounded-2xl border border-indigo-200 bg-indigo-50 px-6 py-5 text-base text-indigo-950">
-          <strong className="font-semibold">
-            {STAFF_ROLE_LABELS[activeRole]} Permissions:
-          </strong>{' '}
-          {ROLE_SCOPE_NOTES[activeRole]}
-        </div>
+        {/* Page Content (max 1240px) */}
+        <main className="mx-auto w-full max-w-[1240px] space-y-7 px-5 py-8 md:px-8">
+          {/* Greeting & Role Scope */}
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h1 className="text-[28px] font-extrabold leading-[36px] tracking-tight text-ink">
+                Good morning, {session.employeeCode}
+              </h1>
+              <p className="mt-1 text-base text-muted">
+                {STAFF_ROLE_LABELS[activeRole]} &middot;{' '}
+                {ROLE_SCOPE_NOTES[activeRole]}
+              </p>
+            </div>
 
-        <section className="grid gap-6 lg:grid-cols-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-            <h2 className="text-xl font-bold text-slate-900">
-              Track A: People, Branches &amp; Time
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-slate-600">
-              Multi-branch isolation, 5-role RBAC, shift sign-in/out for all
-              staff, manager attendance corrections with mandatory reason, OT
-              &amp; leave queues.
-            </p>
+            <span className="inline-flex items-center gap-2 rounded-full bg-paid-bg px-4 py-1.5 text-sm font-bold text-paid-fg">
+              Dec 1 – 15, 2026
+            </span>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-            <h2 className="text-xl font-bold text-slate-900">
-              Track B: Rates &amp; Payroll Engine
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-slate-600">
-              Effective-dated NWPC minimum wage, DOLE premiums, SSS / PhilHealth
-              / Pag-IBIG, BIR withholding tax, exact Decimal arithmetic, and
-              idempotent payroll runs.
-            </p>
-          </div>
+          {activeNav === 'time' ? (
+            <section className="rounded-card border border-border bg-surface p-7 shadow-paylo">
+              <h2 className="text-xl font-bold text-ink">
+                Shift activity (Asia/Manila)
+              </h2>
+              <p className="mt-1 text-base text-muted">
+                Your shift starts automatically when you sign in and ends
+                automatically when you click Log out.
+              </p>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-            <h2 className="text-xl font-bold text-slate-900">
-              Track B: Maker-Checker &amp; Books
-            </h2>
-            <p className="mt-3 text-base leading-relaxed text-slate-600">
-              Payroll Officer prepares, Accountant approves, auto-generated
-              balanced Journal Entries (debits = credits), and immutable audit
-              logs.
-            </p>
-          </div>
-        </section>
+              {logs.length > 0 ? (
+                <ul className="mt-5 divide-y divide-border text-base">
+                  {logs.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between py-4"
+                    >
+                      <span className="font-semibold text-ink">
+                        {item.eventType === 'CLOCK_IN'
+                          ? 'Sign in → Clock in'
+                          : 'Log out → Auto clock out'}
+                      </span>
+                      <span className="tabular-nums text-muted">
+                        {manilaTimeFormatter.format(new Date(item.occurredAt))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="mt-5 text-base text-muted">
+                  No clock events recorded in this session yet.
+                </p>
+              )}
+            </section>
+          ) : (
+            <>
+              {/* Hero Run Card + Right Side Cards */}
+              <div className="grid gap-6 lg:grid-cols-12">
+                {/* Deep Navy Hero Card */}
+                <section className="flex flex-col justify-between rounded-card bg-navy p-7 text-white shadow-paylo lg:col-span-8">
+                  <div className="flex flex-wrap items-start justify-between gap-6">
+                    <div>
+                      <div className="flex items-center gap-3">
+                        <span className="text-base font-semibold text-white/85">
+                          Next payroll run
+                        </span>
+                        <span className="rounded-full bg-white/15 px-3 py-1 text-sm font-bold text-white">
+                          {payrollSubmitted ? 'Submitted' : 'Scheduled'}
+                        </span>
+                      </div>
 
-        {logs.length > 0 && (
-          <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-            <h2 className="text-xl font-bold text-slate-900">
-              Recent Shift Activity (Asia/Manila)
-            </h2>
-            <ul className="mt-4 divide-y divide-slate-200 text-base">
-              {logs.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex items-center justify-between py-4"
+                      <div className="mt-3 flex flex-wrap items-baseline gap-3">
+                        <p className="text-[40px] font-extrabold leading-[48px] tabular-nums tracking-tight text-white sm:text-[46px] sm:leading-[54px]">
+                          ₱482,300.00
+                        </p>
+                        <span className="text-base font-bold text-violet">
+                          ▲ 3.2% vs Nov
+                        </span>
+                      </div>
+
+                      <p className="mt-2 text-base text-white/80">
+                        42 employees &middot; Direct deposit ready
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col items-start gap-3 sm:items-end">
+                      <div className="sm:text-right">
+                        <p className="text-sm font-medium text-white/75">
+                          Payday
+                        </p>
+                        <p className="text-base font-bold text-white">
+                          Sun, Dec 20, 2026
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setPayrollSubmitted(true)}
+                        className="h-[48px] rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-105"
+                      >
+                        {payrollSubmitted
+                          ? 'Payroll run submitted'
+                          : 'Run payroll'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4-Segment Progress Steps */}
+                  <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                    {RUN_STEPS.map((step) => {
+                      const isDone =
+                        step.state === 'complete' ||
+                        (payrollSubmitted && step.state === 'current');
+                      const isCurrent =
+                        step.state === 'current' && !payrollSubmitted;
+                      return (
+                        <div key={step.label}>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
+                            <div
+                              className={`h-full rounded-full bg-violet transition-all ${
+                                isDone
+                                  ? 'w-full'
+                                  : isCurrent
+                                    ? 'w-1/2'
+                                    : 'w-0'
+                              }`}
+                            />
+                          </div>
+                          <p
+                            className={`mt-2 text-sm font-medium ${
+                              isDone || isCurrent
+                                ? 'text-white'
+                                : 'text-white/65'
+                            }`}
+                          >
+                            {step.label}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Right Side Cards */}
+                <div className="flex flex-col gap-6 lg:col-span-4">
+                  {/* Pending Approvals Card */}
+                  <section className="rounded-card border border-border bg-surface p-6 shadow-paylo">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-lg font-bold text-ink">
+                        Pending approvals
+                      </h2>
+                      <span className="rounded-full bg-pending-bg px-3 py-1 text-sm font-bold text-pending-fg">
+                        10 items
+                      </span>
+                    </div>
+
+                    <ul className="mt-4 divide-y divide-border text-base">
+                      <li className="flex items-center justify-between py-3">
+                        <span className="font-medium text-ink">
+                          8 timesheets
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveNav('time')}
+                          className="font-bold text-royal transition hover:underline"
+                        >
+                          Review
+                        </button>
+                      </li>
+                      <li className="flex items-center justify-between py-3">
+                        <span className="font-medium text-ink">
+                          2 overtime requests
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveNav('time')}
+                          className="font-bold text-royal transition hover:underline"
+                        >
+                          Review
+                        </button>
+                      </li>
+                    </ul>
+                  </section>
+
+                  {/* Taxes & Deductions Card */}
+                  <section className="rounded-card border border-border bg-surface p-6 shadow-paylo">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h2 className="text-lg font-bold text-ink">
+                        Taxes &amp; deductions
+                      </h2>
+                      <span className="text-sm font-medium text-muted">
+                        Dec 1 – 15
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-[32px] font-extrabold leading-[40px] tabular-nums text-ink">
+                      ₱94,120.00
+                    </p>
+
+                    <div
+                      className="mt-4 flex h-3 w-full overflow-hidden rounded-full bg-bg"
+                      role="img"
+                      aria-label="Breakdown: 52% withholding tax, 31% SSS and PhilHealth, 17% Pag-IBIG"
+                    >
+                      <div className="h-full w-[52%] bg-navy" />
+                      <div className="h-full w-[31%] bg-royal" />
+                      <div className="h-full w-[17%] bg-violet-strong" />
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium text-muted">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-full bg-navy" />
+                        BIR tax
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-full bg-royal" />
+                        SSS &amp; PhilHealth
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-full bg-violet-strong" />
+                        Pag-IBIG
+                      </span>
+                    </div>
+                  </section>
+                </div>
+              </div>
+
+              {/* Payroll Cost Chart (Last 6 Months) */}
+              <section className="rounded-card border border-border bg-surface p-6 shadow-paylo">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-lg font-bold text-ink">
+                      Payroll cost, last 6 months
+                    </h2>
+                    <p className="text-base text-muted">
+                      Completed months in royal blue, current period in violet
+                    </p>
+                  </div>
+                  <span className="text-base font-semibold tabular-nums text-muted">
+                    Jul – Dec 2026
+                  </span>
+                </div>
+
+                <div
+                  className="mt-6"
+                  role="img"
+                  aria-label="Six-month payroll cost chart rising from 412,000 pesos in July to 482,300 pesos in December."
                 >
-                  <span className="font-semibold text-slate-800">
-                    {item.eventType === 'CLOCK_IN'
-                      ? 'Sign In → Clock In'
-                      : 'Log Out → Auto Clock Out'}
-                  </span>
-                  <span className="tabular-nums text-slate-600">
-                    {manilaTimeFormatter.format(new Date(item.occurredAt))}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </main>
+                  <div className="relative grid h-56 grid-cols-6 items-end gap-4 border-b border-border pb-3 pt-6 sm:gap-6">
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-3 top-6 flex flex-col justify-between"
+                    >
+                      <div className="border-t border-dashed border-border" />
+                      <div className="border-t border-dashed border-border" />
+                      <div className="border-t border-dashed border-border" />
+                    </div>
+
+                    {PAYROLL_COST_HISTORY.map((item) => {
+                      const heightPct = Math.round(
+                        (item.amount / maxChartAmount) * 100,
+                      );
+                      return (
+                        <div
+                          key={item.month}
+                          className="relative z-10 flex h-full flex-col items-center justify-end gap-2"
+                        >
+                          <span className="hidden text-sm font-semibold tabular-nums text-muted sm:inline">
+                            {item.label}
+                          </span>
+                          <div
+                            className={`w-full max-w-[56px] rounded-t-[8px] transition-all ${
+                              item.isCurrent ? 'bg-violet-strong' : 'bg-royal'
+                            }`}
+                            style={{ height: `${heightPct}%` }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-6 gap-4 text-center text-base font-medium text-muted sm:gap-6">
+                    {PAYROLL_COST_HISTORY.map((item) => (
+                      <span
+                        key={item.month}
+                        className={
+                          item.isCurrent ? 'font-bold text-ink' : undefined
+                        }
+                      >
+                        {item.month}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              {/* Recent Payslips Table */}
+              <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
+                <div className="flex flex-wrap items-center justify-between gap-2 p-6">
+                  <h2 className="text-lg font-bold text-ink">
+                    Recent payslips
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveNav('payroll')}
+                    className="text-base font-bold text-royal transition hover:underline"
+                  >
+                    View all 42 payslips
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-y border-border bg-bg text-sm font-semibold text-muted">
+                        <th className="px-6 py-3.5">Employee</th>
+                        <th className="px-4 py-3.5">Role</th>
+                        <th className="px-4 py-3.5">Period</th>
+                        <th className="px-4 py-3.5 text-right">Net pay</th>
+                        <th className="px-6 py-3.5 text-right">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border text-base font-medium">
+                      {filteredPayslips.map((row) => {
+                        const isPending = row.status === 'Pending';
+                        return (
+                          <tr
+                            key={row.id}
+                            className="h-[64px] transition hover:bg-bg/70"
+                          >
+                            <td className="px-6 py-3.5">
+                              <div className="flex items-center gap-3.5">
+                                <span
+                                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                                    isPending
+                                      ? 'bg-violet-100 text-violet-700'
+                                      : 'bg-navy text-white'
+                                  }`}
+                                >
+                                  {row.initials}
+                                </span>
+                                <div>
+                                  <p className="font-semibold text-ink">
+                                    {row.name}
+                                  </p>
+                                  <p className="text-sm tabular-nums text-muted">
+                                    {row.id}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3.5 text-muted">
+                              {row.role}
+                            </td>
+                            <td className="px-4 py-3.5 tabular-nums text-muted">
+                              {row.period}
+                            </td>
+                            <td className="px-4 py-3.5 text-right font-bold tabular-nums text-ink">
+                              {row.netPay}
+                            </td>
+                            <td className="px-6 py-3.5 text-right">
+                              <span
+                                className={`inline-flex rounded-full px-3.5 py-1 text-sm font-bold ${
+                                  isPending
+                                    ? 'bg-pending-bg text-pending-fg'
+                                    : 'bg-paid-bg text-paid-fg'
+                                }`}
+                              >
+                                {row.status}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* Bottom Tab Bar (< 768px) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-surface py-1.5 md:hidden"
+      >
+        {NAV_ITEMS.slice(0, 5).map((item) => {
+          const isActive = activeNav === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveNav(item.id)}
+              className={`flex min-h-[46px] flex-col items-center justify-center text-sm font-semibold transition ${
+                isActive ? 'text-royal' : 'text-muted'
+              }`}
+            >
+              <span>{item.label}</span>
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="mt-1 h-1 w-5 rounded-full bg-violet-strong"
+                />
+              )}
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

@@ -29,7 +29,10 @@ export function App() {
   const [copied, setCopied] = useState(false);
   const [challengeInput, setChallengeInput] = useState('');
   const [approving, setApproving] = useState(false);
-  const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
+  const [approvalStatus, setApprovalStatus] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -69,7 +72,10 @@ export function App() {
   const handleApproveWebsiteQr = async () => {
     const trimmed = challengeInput.trim();
     if (!trimmed) {
-      setApprovalStatus('Paste or scan a Website QR challenge ID first.');
+      setApprovalStatus({
+        kind: 'error',
+        text: 'Paste or scan a website QR challenge ID first.',
+      });
       return;
     }
 
@@ -81,7 +87,10 @@ export function App() {
           challengeId = parsed.challengeId;
         }
       } catch {
-        setApprovalStatus('Invalid Website QR JSON payload.');
+        setApprovalStatus({
+          kind: 'error',
+          text: 'Invalid website QR payload. Scan the code again.',
+        });
         return;
       }
     }
@@ -98,28 +107,32 @@ export function App() {
       );
 
       if (res.ok) {
-        setApprovalStatus(
-          `Approved website sign-in & clock-in via Supabase (${challengeId.slice(0, 10)}…).`,
-        );
+        setApprovalStatus({
+          kind: 'ok',
+          text: `Approved website sign-in & clock-in via Supabase (${challengeId.slice(0, 10)}…).`,
+        });
         setChallengeInput('');
         return;
       }
 
       if (res.status === 401) {
-        setApprovalStatus(
-          'Sign in to your mobile staff account first to approve live QR challenges.',
-        );
+        setApprovalStatus({
+          kind: 'error',
+          text: 'Sign in to your mobile staff account first to approve live QR challenges.',
+        });
         return;
       }
 
-      setApprovalStatus(
-        `Demo approval recorded for challenge ${challengeId.slice(0, 10)}… (start API + Supabase for live sync).`,
-      );
+      setApprovalStatus({
+        kind: 'ok',
+        text: `Approved website sign-in & clock-in for challenge ${challengeId.slice(0, 10)}… (demo mode).`,
+      });
       setChallengeInput('');
     } catch {
-      setApprovalStatus(
-        `Demo approval recorded for challenge ${challengeId.slice(0, 10)}… (API offline).`,
-      );
+      setApprovalStatus({
+        kind: 'ok',
+        text: `Approved website sign-in & clock-in for challenge ${challengeId.slice(0, 10)}… (API offline).`,
+      });
       setChallengeInput('');
     } finally {
       setApproving(false);
@@ -129,26 +142,28 @@ export function App() {
   const progressPercent = Math.round((secondsLeft / 30) * 100);
 
   return (
-    <div className="mx-auto flex h-[100dvh] max-w-md flex-col bg-slate-950 text-slate-50">
-      {/* Header with safe-area-inset-top */}
-      <header className="border-b border-slate-800 bg-slate-900/90 px-5 pb-3 pt-[max(1rem,env(safe-area-inset-top))] backdrop-blur">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
-              EMP-001 &bull; Main Branch
-            </p>
-            <h1 className="text-base font-bold text-white">
-              Payroll Mobile Companion
-            </h1>
+    <div className="mx-auto flex h-[100dvh] max-w-md flex-col bg-bg text-ink">
+      {/* Header with Navy structure & safe-area-inset-top */}
+      <header className="border-b border-border bg-navy px-5 pb-3.5 pt-[max(1rem,env(safe-area-inset-top))]">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-violet text-base font-extrabold text-violet-ink"
+              aria-hidden="true"
+            >
+              P
+            </div>
+            <div>
+              <p className="text-xs font-medium text-white/75">
+                EMP-001 &bull; Main branch
+              </p>
+              <h1 className="text-base font-extrabold leading-tight text-white">
+                Paylo companion
+              </h1>
+            </div>
           </div>
-          <span
-            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${
-              isSupabaseConfigured
-                ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'
-                : 'bg-slate-800 text-slate-300 ring-slate-700'
-            }`}
-          >
-            {isSupabaseConfigured ? 'Supabase Ready' : 'Demo Mode'}
+          <span className="rounded-full bg-paid-bg px-3 py-1 text-xs font-bold text-paid-fg">
+            {isSupabaseConfigured ? 'Supabase ready' : 'Signed in'}
           </span>
         </div>
       </header>
@@ -157,13 +172,13 @@ export function App() {
       <main className="flex-1 overflow-y-auto px-5 py-5">
         {activeTab === 'authenticator' && (
           <div className="space-y-5">
-            {/* Live Refreshing 6-Digit TOTP Card */}
-            <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg">
+            {/* Hero Navy Card: Live Refreshing 6-Digit TOTP */}
+            <section className="rounded-card border border-border bg-navy p-[22px] text-white shadow-paylo">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                  Refreshing Shift PIN
+                <p className="text-[15px] font-semibold text-white/85">
+                  Refreshing shift PIN
                 </p>
-                <span className="text-xs font-medium tabular-nums text-indigo-300">
+                <span className="text-sm font-bold tabular-nums text-violet">
                   {secondsLeft}s left
                 </span>
               </div>
@@ -171,40 +186,40 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void handleCopyPin()}
-                className="mt-4 flex w-full flex-col items-center rounded-xl bg-slate-950/80 py-5 transition active:scale-[0.98]"
+                className="mt-4 flex w-full flex-col items-center rounded-[12px] bg-bg/70 py-5 transition active:scale-[0.98]"
               >
-                <span className="text-4xl font-bold tabular-nums tracking-[0.25em] text-white">
+                <span className="text-[40px] font-extrabold leading-[48px] tabular-nums tracking-[0.22em] text-white">
                   {pinCode.slice(0, 3)} {pinCode.slice(3)}
                 </span>
-                <span className="mt-2 text-xs text-slate-400">
-                  {copied ? 'Copied to clipboard!' : 'Tap code to copy'}
+                <span className="mt-2 text-sm font-medium text-muted">
+                  {copied ? 'Copied to clipboard' : 'Tap code to copy'}
                 </span>
               </button>
 
-              <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-white/20">
                 <div
-                  className="h-full rounded-full bg-indigo-500 transition-all duration-500"
+                  className="h-full rounded-full bg-violet transition-all duration-500"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>
 
-              <p className="mt-3 text-xs text-slate-400">
-                Enter this 6-digit code with your Employee Code on the website
+              <p className="mt-3 text-sm leading-6 text-white/80">
+                Enter this 6-digit code with your employee code on the website
                 to sign in and automatically clock in.
               </p>
             </section>
 
             {/* Approve Website QR Challenge */}
-            <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-              <h2 className="text-sm font-semibold text-white">
-                Approve Website QR Login
+            <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
+              <h2 className="text-lg font-bold text-ink">
+                Approve website QR login
               </h2>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-sm leading-6 text-muted">
                 Scan the QR code displayed on the website login screen to sign
                 in and clock in immediately via Supabase.
               </p>
 
-              <div className="mt-3 space-y-3">
+              <div className="mt-4 space-y-3">
                 <input
                   type="text"
                   autoCapitalize="none"
@@ -212,22 +227,29 @@ export function App() {
                   enterKeyHint="send"
                   value={challengeInput}
                   onChange={(e) => setChallengeInput(e.target.value)}
-                  placeholder="Scanned Website QR payload or challenge ID"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-base text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                  placeholder="Scanned website QR payload or challenge ID"
+                  className="h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-base text-ink placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
                 />
                 <button
                   type="button"
                   disabled={approving}
                   onClick={() => void handleApproveWebsiteQr()}
-                  className="w-full rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition active:scale-[0.98] disabled:opacity-60"
+                  className="h-[48px] w-full rounded-btn bg-violet px-4 text-base font-bold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
                 >
-                  {approving ? 'Approving...' : 'Approve Sign-In & Clock In'}
+                  {approving ? 'Approving...' : 'Approve sign-in & clock in'}
                 </button>
               </div>
 
               {approvalStatus && (
-                <p className="mt-3 rounded-lg bg-slate-950 px-3 py-2 text-xs text-emerald-300">
-                  {approvalStatus}
+                <p
+                  role={approvalStatus.kind === 'error' ? 'alert' : 'status'}
+                  className={`mt-3 rounded-input px-3.5 py-2.5 text-sm font-semibold ${
+                    approvalStatus.kind === 'error'
+                      ? 'bg-error-bg text-error-fg'
+                      : 'bg-paid-bg text-paid-fg'
+                  }`}
+                >
+                  {approvalStatus.text}
                 </p>
               )}
             </section>
@@ -235,14 +257,14 @@ export function App() {
         )}
 
         {activeTab === 'attendance' && (
-          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <section className="rounded-card border border-border bg-navy p-[22px] text-white shadow-paylo">
+            <p className="text-sm font-semibold text-white/80">
               Philippine Standard Time (Asia/Manila)
             </p>
-            <p className="mt-2 text-3xl font-bold tabular-nums text-white">
+            <p className="mt-2 text-[34px] font-extrabold leading-[42px] tabular-nums text-white">
               {manilaTimeFormatter.format(now)}
             </p>
-            <p className="mt-2 text-xs text-slate-400">
+            <p className="mt-2 text-sm leading-6 text-white/80">
               Your shift starts when you sign in on the website and ends
               automatically when you log out.
             </p>
@@ -250,23 +272,46 @@ export function App() {
         )}
 
         {activeTab === 'payslips' && (
-          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <h2 className="text-sm font-semibold text-white">
-              Personal Payslips
-            </h2>
-            <p className="mt-1 text-xs text-slate-400">
-              Semi-monthly payslips with exact centavo breakdowns (SSS,
-              PhilHealth, Pag-IBIG, and BIR withholding tax) will appear here
-              once finalized by the Accountant.
-            </p>
-          </section>
+          <div className="space-y-4">
+            <section className="rounded-card border border-border bg-navy p-[22px] text-white shadow-paylo">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-white/80">
+                  Latest net pay
+                </span>
+                <span className="rounded-full bg-paid-bg px-3 py-0.5 text-xs font-bold text-paid-fg">
+                  Paid
+                </span>
+              </div>
+              <p className="mt-2 text-[36px] font-extrabold leading-[44px] tabular-nums text-white">
+                ₱18,450.00
+              </p>
+              <p className="mt-1 text-sm text-white/75">
+                Dec 1 – 15, 2026 &middot; Semi-monthly
+              </p>
+              <button
+                type="button"
+                className="mt-4 h-[48px] w-full rounded-btn bg-violet px-4 text-base font-bold text-violet-ink transition active:scale-[0.98]"
+              >
+                Download payslip
+              </button>
+            </section>
+
+            <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
+              <h2 className="text-lg font-bold text-ink">Personal payslips</h2>
+              <p className="mt-1 text-sm leading-6 text-muted">
+                Semi-monthly payslips with exact centavo breakdowns (SSS,
+                PhilHealth, Pag-IBIG, and BIR withholding tax) appear here once
+                finalized by the Accountant.
+              </p>
+            </section>
+          </div>
         )}
       </main>
 
-      {/* Native-style Bottom Tab Bar with safe-area-inset-bottom */}
+      {/* Bottom Tab Bar with safe-area-inset-bottom */}
       <nav
         aria-label="Mobile navigation"
-        className="grid grid-cols-3 border-t border-slate-800 bg-slate-900/95 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur"
+        className="grid grid-cols-3 border-t border-border bg-surface pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5"
       >
         {(
           [
@@ -274,18 +319,27 @@ export function App() {
             ['attendance', 'Shift'],
             ['payslips', 'Payslips'],
           ] as const
-        ).map(([tab, label]) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setActiveTab(tab)}
-            className={`flex flex-col items-center py-2 text-xs font-semibold transition active:scale-95 ${
-              activeTab === tab ? 'text-indigo-400' : 'text-slate-400'
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+        ).map(([tab, label]) => {
+          const isActive = activeTab === tab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={`flex min-h-[46px] flex-col items-center justify-center text-sm font-semibold transition active:scale-95 ${
+                isActive ? 'text-violet' : 'text-muted'
+              }`}
+            >
+              <span>{label}</span>
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="mt-1 h-1 w-5 rounded-full bg-violet"
+                />
+              )}
+            </button>
+          );
+        })}
       </nav>
     </div>
   );

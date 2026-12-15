@@ -262,7 +262,8 @@ export class AuthService {
    * Website generates a short-lived random QR challenge persisted in Supabase PostgreSQL.
    */
   createQrChallenge(dto: CreateQrChallengeDto) {
-    return this.qrChallengeService.create(dto.autoClockIn ?? true);
+    const ttlMs = (dto.ttlSeconds ?? 60) * 1000;
+    return this.qrChallengeService.create(dto.autoClockIn ?? true, ttlMs);
   }
 
   /**

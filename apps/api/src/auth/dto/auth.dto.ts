@@ -1,9 +1,12 @@
 import {
   IsBoolean,
   IsEmail,
+  IsInt,
   IsOptional,
   IsString,
   Matches,
+  Max,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -71,6 +74,12 @@ export class CreateQrChallengeDto {
   @IsOptional()
   @IsBoolean()
   autoClockIn?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(15)
+  @Max(300)
+  ttlSeconds?: number;
 }
 
 export class SetClockPinDto {
