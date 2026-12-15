@@ -1,14 +1,48 @@
 import {
   IsDateString,
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
 } from 'class-validator';
-import { ApprovalStatus } from '@prisma/client';
+import { ApprovalStatus, AttendanceEventType } from '@prisma/client';
+
+export type VerificationMode = 'PIN' | 'PASSWORD';
 
 export class ClockActionDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  credential: string;
+
+  @IsIn(['PIN', 'PASSWORD'])
+  verificationMode: VerificationMode = 'PIN';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
+export class QuickClockDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  employeeCode: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  credential: string;
+
+  @IsIn(['PIN', 'PASSWORD'])
+  verificationMode: VerificationMode = 'PIN';
+
+  @IsEnum(AttendanceEventType)
+  action: AttendanceEventType;
+
   @IsOptional()
   @IsString()
   @MaxLength(500)

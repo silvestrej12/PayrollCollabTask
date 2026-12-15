@@ -4,20 +4,26 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ApprovalStatus, AttendanceEventType } from '@prisma/client';
+import { AuthService } from '../auth/auth.service';
 import { Role } from '../common/enums/role.enum';
 import { AuthenticatedUser } from '../common/guards/roles.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   ClockActionDto,
   CreateAttendanceCorrectionDto,
+  QuickClockDto,
   ReviewAttendanceCorrectionDto,
 } from './dto/attendance.dto';
 
 @Injectable()
 export class AttendanceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly authService: AuthService,
+  ) {}
 
   private async resolveEmployeeForUser(userId: string) {
     const employee = await this.prisma.employee.findUnique({
@@ -36,13 +42,19 @@ export class AttendanceService {
 
   /**
    * Server-timestamped clock-in available to ALL 5 staff roles.
-   * Prevents duplicate consecutive clock-in events without a clock-out.
+   * Verifies the staff member's PIN or Password before recording the event.
    */
   async clockIn(
     userId: string,
     dto: ClockActionDto,
     meta: { ip?: string; userAgent?: string },
   ) {
+    await this.authService.verifyClockCredential(
+      userId,
+      dto.credential,
+      dto.verificationMode,
+    );
+
     const employee = await this.resolveEmployeeForUser(userId);
     const lastEvent = await this.prisma.attendanceEvent.findFirst({
       where: { employeeId: employee.id },
@@ -76,13 +88,19 @@ export class AttendanceService {
 
   /**
    * Server-timestamped clock-out available to ALL 5 staff roles.
-   * Prevents clocking out when not currently clocked in.
+   * Verifies the staff member's PIN or Password before recording the event.
    */
   async clockOut(
     userId: string,
     dto: ClockActionDto,
     meta: { ip?: string; userAgent?: string },
   ) {
+    await this.authService.verifyClockCredential(
+      userId,
+      dto.credential,
+      dto.verificationMode,
+    );
+
     const employee = await this.resolveEmployeeForUser(userId);
     const lastEvent = await this.prisma.attendanceEvent.findFirst({
       where: { employeeId: employee.id },
@@ -111,6 +129,51 @@ export class AttendanceService {
       event,
       timezone: 'Asia/Manila',
       status: 'CLOCKED_OUT',
+    };
+  }
+
+  /**
+   * Fast shared-device / kiosk clock-in or clock-out using employeeCode + PIN (or Password).
+   * Avoids full login/logout overhead while still verifying the staff member's identity.
+   */
+  async quickClock(
+    dto: QuickClockDto,
+    meta: { ip?: string; userAgent?: string },
+  ) {
+    const employee = await this.prisma.employee.findUnique({
+      where: { employeeCode: dto.employeeCode.trim() },
+      select: {
+        id: true,
+        userId: true,
+        employeeCode: true,
+        firstName: true,
+        lastName: true,
+      },
+    });
+
+    if (!employee || !employee.userId) {
+      throw new UnauthorizedException(
+        'Invalid employee code or verification credential.',
+      );
+    }
+
+    const clockDto: ClockActionDto = {
+      credential: dto.credential,
+      verificationMode: dto.verificationMode,
+      notes: dto.notes,
+    };
+
+    const result =
+      dto.action === AttendanceEventType.CLOCK_IN
+        ? await this.clockIn(employee.userId, clockDto, meta)
+        : await this.clockOut(employee.userId, clockDto, meta);
+
+    return {
+      ...result,
+      staff: {
+        employeeCode: employee.employeeCode,
+        name: `${employee.firstName} ${employee.lastName}`,
+      },
     };
   }
 

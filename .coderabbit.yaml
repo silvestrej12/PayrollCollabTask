@@ -52,6 +52,7 @@ reviews:
     - path: "apps/web/src/**"
       instructions: |
         - Verify accessible UI components, 5-role navigation & branch scoping, Asia/Manila timestamps, and PHP (₱) currency formatting.
+        - Enforce ADR-007: full-viewport spacious layouts (no cramped containers) and readable typography (avoid tiny text-xs/text-[11px] for primary labels, inputs, or buttons).
 
 chat:
   auto_reply: true

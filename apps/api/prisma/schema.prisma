@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ============================================================================
@@ -17,6 +18,13 @@ enum RoleCode {
   PAYROLL_OFFICER
   BRANCH_MANAGER
   EMPLOYEE
+}
+
+enum QrChallengeStatus {
+  PENDING
+  APPROVED
+  CONSUMED
+  EXPIRED
 }
 
 enum EmploymentStatus {
@@ -160,6 +168,12 @@ model User {
   id                 String               @id @default(uuid())
   email              String               @unique
   passwordHash       String
+  clockPinHash       String?
+  totpSecret         String?
+  totpEnabled        Boolean              @default(false)
+  lastTotpStep       Int?
+  failedPinAttempts  Int                  @default(0)
+  pinLockedUntil     DateTime?            @db.Timestamptz(6)
   roleId             String
   role               Role                 @relation(fields: [roleId], references: [id])
   homeBranchId       String?
@@ -170,12 +184,32 @@ model User {
   approvals          AttendanceApproval[] @relation("AttendanceApprover")
   preparedPayrolls   PayrollPeriod[]      @relation("PayrollPreparer")
   approvedPayrolls   PayrollPeriod[]      @relation("PayrollApprover")
+  qrChallenges       QrLoginChallenge[]   @relation("QrChallengeApprover")
   createdAt          DateTime             @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime             @updatedAt @db.Timestamptz(6)
 
   @@index([roleId])
   @@index([homeBranchId])
   @@map("users")
+}
+
+/// Shared Website QR Login Challenges stored in Supabase PostgreSQL
+/// so both apps/web and apps/mobile can coordinate sign-in & auto clock-in.
+model QrLoginChallenge {
+  id              String            @id @default(uuid())
+  challengeId     String            @unique
+  autoClockIn     Boolean           @default(true)
+  status          QrChallengeStatus @default(PENDING)
+  approvedById    String?
+  approvedBy      User?             @relation("QrChallengeApprover", fields: [approvedById], references: [id])
+  approvedPayload Json?
+  expiresAt       DateTime          @db.Timestamptz(6)
+  createdAt       DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime          @updatedAt @db.Timestamptz(6)
+
+  @@index([status, expiresAt])
+  @@index([approvedById])
+  @@map("qr_login_challenges")
 }
 
 // ============================================================================

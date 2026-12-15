@@ -13,7 +13,8 @@ Multi-branch web-based Payroll and Basic Accounting Management System designed f
 - `apps/api` — NestJS + TypeScript + Prisma ORM + PostgreSQL + `decimal.js`
   - **Track A (People, Branches & Time):** `auth`, `users`, `branches`, `employees`, `attendance`, `overtime`, `leave`
   - **Track B (Settings, Payroll, Accounting & Audit):** `settings`, `rates`, `payroll`, `payslips`, `accounting`, `reports`, `audit`
-- `apps/web` — React + TypeScript + Vite + Tailwind CSS
+- `apps/web` — React + TypeScript + Vite + Tailwind CSS (Desktop / Store Web App, port `5173`)
+- `apps/mobile` — React + TypeScript + Vite + Tailwind CSS (Mobile Authenticator & Staff Companion App, port `5174`)
 
 ## 5-Role RBAC & System Guardrails
 
