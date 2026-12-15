@@ -145,8 +145,8 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
           </h2>
           <p className="mt-1 text-sm text-slate-600">
             No email or password needed. Scan this QR with your signed-in mobile
-            app—or enter your 6-digit refreshing PIN—to sign in and clock in.
-            Logging out automatically clocks you out (Asia/Manila).
+            app or enter your 6-digit refreshing PIN to sign in and clock in.
+            Logging out automatically clocks you out.
           </p>
         </div>
 
