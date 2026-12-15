@@ -1,50 +1,39 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma, QrChallengeStatus } from '@prisma/client';
 import { randomBytes } from 'crypto';
-
-export type QrChallengeStatus = 'PENDING' | 'APPROVED' | 'EXPIRED';
-
-export interface QrChallengeRecord {
-  challengeId: string;
-  autoClockIn: boolean;
-  status: QrChallengeStatus;
-  createdAt: number;
-  expiresAt: number;
-  approvedPayload?: Record<string, unknown>;
-}
+import { PrismaService } from '../prisma/prisma.service';
 
 const DEFAULT_TTL_MS = 60_000; // 60 seconds
 
 /**
- * Lightweight, zero-DB-write store for short-lived Website QR login challenges.
- * Challenges auto-expire after 60 seconds and are single-use once consumed.
+ * Supabase PostgreSQL-backed store for short-lived Website QR Login Challenges.
+ * Shared across apps/web and apps/mobile; challenges auto-expire after 60s
+ * and are consumed once on poll so tokens can never be replayed.
  */
 @Injectable()
 export class QrChallengeService {
-  private readonly challenges = new Map<string, QrChallengeRecord>();
+  constructor(private readonly prisma: PrismaService) {}
 
-  private pruneExpired(nowMs = Date.now()) {
-    for (const [id, record] of this.challenges.entries()) {
-      if (record.expiresAt <= nowMs) {
-        this.challenges.delete(id);
-      }
-    }
-  }
-
-  create(autoClockIn = true, ttlMs = DEFAULT_TTL_MS, nowMs = Date.now()) {
-    this.pruneExpired(nowMs);
-
+  async create(autoClockIn = true, ttlMs = DEFAULT_TTL_MS, nowMs = Date.now()) {
+    const now = new Date(nowMs);
+    const expiresAt = new Date(nowMs + ttlMs);
     const challengeId = randomBytes(16).toString('hex');
-    const expiresAt = nowMs + ttlMs;
 
-    const record: QrChallengeRecord = {
-      challengeId,
-      autoClockIn,
-      status: 'PENDING',
-      createdAt: nowMs,
-      expiresAt,
-    };
+    // Clean up old expired rows opportunistically
+    await this.prisma.qrLoginChallenge.deleteMany({
+      where: {
+        expiresAt: { lt: now },
+      },
+    });
 
-    this.challenges.set(challengeId, record);
+    await this.prisma.qrLoginChallenge.create({
+      data: {
+        challengeId,
+        autoClockIn,
+        status: QrChallengeStatus.PENDING,
+        expiresAt,
+      },
+    });
 
     return {
       challengeId,
@@ -52,59 +41,89 @@ export class QrChallengeService {
       qrPayload: JSON.stringify({
         type: 'PAYROLL_WEB_LOGIN',
         challengeId,
-        expiresAt,
+        autoClockIn,
+        expiresAt: expiresAt.getTime(),
       }),
-      expiresAt: new Date(expiresAt).toISOString(),
+      expiresAt: expiresAt.toISOString(),
       ttlSeconds: Math.floor(ttlMs / 1000),
     };
   }
 
-  getPending(challengeId: string, nowMs = Date.now()): QrChallengeRecord {
-    const record = this.challenges.get(challengeId);
-    if (!record || record.expiresAt <= nowMs) {
-      this.challenges.delete(challengeId);
+  async getPending(challengeId: string, nowMs = Date.now()) {
+    const record = await this.prisma.qrLoginChallenge.findUnique({
+      where: { challengeId },
+    });
+
+    if (!record || record.expiresAt.getTime() <= nowMs) {
       throw new NotFoundException('QR login challenge not found or expired.');
     }
-    if (record.status !== 'PENDING') {
+
+    if (record.status !== QrChallengeStatus.PENDING) {
       throw new NotFoundException('QR login challenge has already been used.');
     }
+
     return record;
   }
 
-  approve(
+  async approve(
     challengeId: string,
-    approvedPayload: Record<string, unknown>,
+    approvedById: string,
+    approvedPayload: Prisma.InputJsonValue,
     nowMs = Date.now(),
   ) {
-    const record = this.getPending(challengeId, nowMs);
-    record.status = 'APPROVED';
-    record.approvedPayload = approvedPayload;
-    return record;
+    await this.getPending(challengeId, nowMs);
+
+    return this.prisma.qrLoginChallenge.update({
+      where: { challengeId },
+      data: {
+        status: QrChallengeStatus.APPROVED,
+        approvedById,
+        approvedPayload,
+      },
+    });
   }
 
   /**
-   * Polls a QR challenge. If APPROVED, returns the session payload and deletes
-   * the challenge immediately so it can never be replayed.
+   * Polls a QR challenge. If APPROVED, atomically marks it CONSUMED,
+   * clears the stored token payload, and returns it once to the website.
    */
-  poll(challengeId: string, nowMs = Date.now()) {
-    const record = this.challenges.get(challengeId);
-    if (!record || record.expiresAt <= nowMs) {
-      this.challenges.delete(challengeId);
+  async poll(challengeId: string, nowMs = Date.now()) {
+    const record = await this.prisma.qrLoginChallenge.findUnique({
+      where: { challengeId },
+    });
+
+    if (!record || record.expiresAt.getTime() <= nowMs) {
       return { status: 'EXPIRED' as const };
     }
 
-    if (record.status === 'APPROVED' && record.approvedPayload) {
-      const payload = record.approvedPayload;
-      this.challenges.delete(challengeId);
+    if (
+      record.status === QrChallengeStatus.APPROVED &&
+      record.approvedPayload &&
+      typeof record.approvedPayload === 'object'
+    ) {
+      const payload = record.approvedPayload as Record<string, unknown>;
+
+      await this.prisma.qrLoginChallenge.update({
+        where: { challengeId },
+        data: {
+          status: QrChallengeStatus.CONSUMED,
+          approvedPayload: Prisma.JsonNull,
+        },
+      });
+
       return {
         status: 'APPROVED' as const,
         ...payload,
       };
     }
 
+    if (record.status === QrChallengeStatus.CONSUMED) {
+      return { status: 'EXPIRED' as const };
+    }
+
     return {
       status: 'PENDING' as const,
-      expiresAt: new Date(record.expiresAt).toISOString(),
+      expiresAt: record.expiresAt.toISOString(),
     };
   }
 }

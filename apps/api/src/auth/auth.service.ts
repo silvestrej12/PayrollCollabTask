@@ -259,7 +259,7 @@ export class AuthService {
   }
 
   /**
-   * Website generates a short-lived random QR challenge (expires in 60s, zero DB writes).
+   * Website generates a short-lived random QR challenge persisted in Supabase PostgreSQL.
    */
   createQrChallenge(dto: CreateQrChallengeDto) {
     return this.qrChallengeService.create(dto.autoClockIn ?? true);
@@ -274,7 +274,7 @@ export class AuthService {
     challengeId: string,
     meta?: { ip?: string; userAgent?: string },
   ) {
-    const pending = this.qrChallengeService.getPending(challengeId);
+    const pending = await this.qrChallengeService.getPending(challengeId);
 
     const user = await this.prisma.user.findUnique({
       where: { id: mobileUserId },
@@ -306,7 +306,11 @@ export class AuthService {
       meta,
     );
 
-    this.qrChallengeService.approve(challengeId, sessionPayload);
+    await this.qrChallengeService.approve(
+      challengeId,
+      user.id,
+      JSON.parse(JSON.stringify(sessionPayload)),
+    );
 
     return {
       approved: true,

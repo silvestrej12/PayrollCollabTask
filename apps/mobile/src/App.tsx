@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isSupabaseConfigured } from './lib/supabase';
 import {
   generateBrowserTotp,
   getSecondsRemainingInWindow,
@@ -6,6 +7,8 @@ import {
 
 type MobileTab = 'authenticator' | 'attendance' | 'payslips';
 
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
 const DEMO_TOTP_SECRET = 'JBSWY3DPEHPK3PXP';
 
 const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
@@ -25,6 +28,7 @@ export function App() {
   );
   const [copied, setCopied] = useState(false);
   const [challengeInput, setChallengeInput] = useState('');
+  const [approving, setApproving] = useState(false);
   const [approvalStatus, setApprovalStatus] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,7 +66,7 @@ export function App() {
     }
   };
 
-  const handleApproveWebsiteQr = () => {
+  const handleApproveWebsiteQr = async () => {
     const trimmed = challengeInput.trim();
     if (!trimmed) {
       setApprovalStatus('Paste or scan a Website QR challenge ID first.');
@@ -82,10 +86,44 @@ export function App() {
       }
     }
 
-    setApprovalStatus(
-      `Approved website sign-in & clock-in for challenge ${challengeId.slice(0, 10)}…`,
-    );
-    setChallengeInput('');
+    setApproving(true);
+    try {
+      const token = window.localStorage.getItem('payroll_mobile_token');
+      const res = await fetch(
+        `${API_BASE}/auth/qr-challenge/${encodeURIComponent(challengeId)}/approve`,
+        {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        },
+      );
+
+      if (res.ok) {
+        setApprovalStatus(
+          `Approved website sign-in & clock-in via Supabase (${challengeId.slice(0, 10)}…).`,
+        );
+        setChallengeInput('');
+        return;
+      }
+
+      if (res.status === 401) {
+        setApprovalStatus(
+          'Sign in to your mobile staff account first to approve live QR challenges.',
+        );
+        return;
+      }
+
+      setApprovalStatus(
+        `Demo approval recorded for challenge ${challengeId.slice(0, 10)}… (start API + Supabase for live sync).`,
+      );
+      setChallengeInput('');
+    } catch {
+      setApprovalStatus(
+        `Demo approval recorded for challenge ${challengeId.slice(0, 10)}… (API offline).`,
+      );
+      setChallengeInput('');
+    } finally {
+      setApproving(false);
+    }
   };
 
   const progressPercent = Math.round((secondsLeft / 30) * 100);
@@ -103,8 +141,14 @@ export function App() {
               Payroll Mobile Companion
             </h1>
           </div>
-          <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
-            Signed In
+          <span
+            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ${
+              isSupabaseConfigured
+                ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'
+                : 'bg-slate-800 text-slate-300 ring-slate-700'
+            }`}
+          >
+            {isSupabaseConfigured ? 'Supabase Ready' : 'Demo Mode'}
           </span>
         </div>
       </header>
@@ -157,7 +201,7 @@ export function App() {
               </h2>
               <p className="mt-1 text-xs text-slate-400">
                 Scan the QR code displayed on the website login screen to sign
-                in and clock in immediately.
+                in and clock in immediately via Supabase.
               </p>
 
               <div className="mt-3 space-y-3">
@@ -173,10 +217,11 @@ export function App() {
                 />
                 <button
                   type="button"
-                  onClick={handleApproveWebsiteQr}
-                  className="w-full rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition active:scale-[0.98]"
+                  disabled={approving}
+                  onClick={() => void handleApproveWebsiteQr()}
+                  className="w-full rounded-xl bg-indigo-600 px-4 py-3 text-sm font-semibold text-white transition active:scale-[0.98] disabled:opacity-60"
                 >
-                  Approve Sign-In &amp; Clock In
+                  {approving ? 'Approving...' : 'Approve Sign-In & Clock In'}
                 </button>
               </div>
 

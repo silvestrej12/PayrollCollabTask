@@ -67,3 +67,11 @@ Track A delivers an approved attendance summary per `(employeeId, payrollPeriodI
 - `lateMinutes`, `undertimeMinutes`, `absentDays`
 - `paidLeaveDays`, `unpaidLeaveDays`
 - `isApproved: true` (unapproved or `INCOMPLETE` days block clean payroll finalization or trigger warnings).
+
+---
+
+## ADR-007: UI Layout & Typography Standards (No Cramped Containers or Tiny Text)
+
+- **Full-Viewport Auth & Workspace Layouts:** The Sign-In page must occupy the full viewport (`min-h-screen w-full`) using a spacious split layout—never boxed inside a cramped card.
+- **Readable Typography:** Primary body text, form labels, inputs, and helper text must use at least `16px` (`text-base`); headings should use `text-2xl` to `text-5xl`; buttons and inputs must have generous touch/click padding (`py-3.5 px-4` or larger). Avoid `text-[11px]` or `text-xs` for any primary UI copy.
+- **Generous Spacing:** Prefer wide padding (`p-8 lg:p-14`), comfortable grid gaps (`gap-8 lg:gap-12`), and large scannable QR codes (`220px+`) so branch staff can read and interact quickly without eye strain.

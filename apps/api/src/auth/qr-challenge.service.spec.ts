@@ -1,47 +1,108 @@
+import { Prisma, QrChallengeStatus } from '@prisma/client';
 import { describe, expect, it } from 'vitest';
+import { PrismaService } from '../prisma/prisma.service';
 import { QrChallengeService } from './qr-challenge.service';
 
-describe('QrChallengeService (Website-Generated QR Login)', () => {
-  it('creates a pending challenge, approves it once, and consumes it on poll', () => {
-    const service = new QrChallengeService();
+interface MockRow {
+  challengeId: string;
+  autoClockIn: boolean;
+  status: QrChallengeStatus;
+  approvedById: string | null;
+  approvedPayload: unknown;
+  expiresAt: Date;
+}
+
+function createMockPrisma() {
+  const rows = new Map<string, MockRow>();
+
+  return {
+    qrLoginChallenge: {
+      deleteMany: async ({ where }: { where: { expiresAt: { lt: Date } } }) => {
+        let count = 0;
+        for (const [id, row] of rows.entries()) {
+          if (row.expiresAt < where.expiresAt.lt) {
+            rows.delete(id);
+            count++;
+          }
+        }
+        return { count };
+      },
+      create: async ({ data }: { data: Omit<MockRow, 'approvedById' | 'approvedPayload'> }) => {
+        const row: MockRow = {
+          ...data,
+          approvedById: null,
+          approvedPayload: null,
+        };
+        rows.set(data.challengeId, row);
+        return row;
+      },
+      findUnique: async ({ where }: { where: { challengeId: string } }) => {
+        return rows.get(where.challengeId) ?? null;
+      },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { challengeId: string };
+        data: Partial<MockRow>;
+      }) => {
+        const existing = rows.get(where.challengeId);
+        if (!existing) throw new Error('Not found');
+        const updated: MockRow = {
+          ...existing,
+          ...data,
+          approvedPayload:
+            data.approvedPayload === Prisma.JsonNull
+              ? null
+              : (data.approvedPayload ?? existing.approvedPayload),
+        };
+        rows.set(where.challengeId, updated);
+        return updated;
+      },
+    },
+  } as unknown as PrismaService;
+}
+
+describe('QrChallengeService (Supabase PostgreSQL via Prisma)', () => {
+  it('persists a pending challenge, approves it once, and consumes it on poll', async () => {
+    const service = new QrChallengeService(createMockPrisma());
     const now = 1_765_764_000_000;
 
-    const created = service.create(true, 60_000, now);
+    const created = await service.create(true, 60_000, now);
     expect(created.challengeId).toHaveLength(32);
     expect(created.qrPayload).toContain(created.challengeId);
 
-    expect(service.poll(created.challengeId, now + 5_000).status).toBe(
-      'PENDING',
-    );
+    const pending = await service.poll(created.challengeId, now + 5_000);
+    expect(pending.status).toBe('PENDING');
 
-    service.approve(
+    await service.approve(
       created.challengeId,
-      { accessToken: 'jwt-token', user: { id: 'u1' } },
+      'user-1',
+      { accessToken: 'jwt-token', user: { id: 'user-1' } },
       now + 10_000,
     );
 
-    const approved = service.poll(created.challengeId, now + 12_000);
+    const approved = await service.poll(created.challengeId, now + 12_000);
     expect(approved.status).toBe('APPROVED');
     expect((approved as { accessToken?: string }).accessToken).toBe(
       'jwt-token',
     );
 
     // Second poll must NOT replay the session token
-    expect(service.poll(created.challengeId, now + 13_000).status).toBe(
-      'EXPIRED',
-    );
+    const secondPoll = await service.poll(created.challengeId, now + 13_000);
+    expect(secondPoll.status).toBe('EXPIRED');
   });
 
-  it('expires challenges after TTL', () => {
-    const service = new QrChallengeService();
+  it('expires challenges after TTL', async () => {
+    const service = new QrChallengeService(createMockPrisma());
     const now = 1_765_764_000_000;
 
-    const created = service.create(true, 60_000, now);
-    expect(service.poll(created.challengeId, now + 60_001).status).toBe(
-      'EXPIRED',
-    );
-    expect(() =>
-      service.approve(created.challengeId, {}, now + 60_001),
-    ).toThrow(/expired/i);
+    const created = await service.create(true, 60_000, now);
+    const expired = await service.poll(created.challengeId, now + 60_001);
+    expect(expired.status).toBe('EXPIRED');
+
+    await expect(
+      service.approve(created.challengeId, 'user-1', {}, now + 60_001),
+    ).rejects.toThrow(/expired/i);
   });
 });
