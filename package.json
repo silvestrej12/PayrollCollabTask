@@ -1,0 +1,16 @@
+{
+  "name": "payroll-collab-task",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev --workspace=@payroll/api",
+    "dev:web": "npm run dev --workspace=@payroll/web",
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "prisma:generate": "npm run prisma:generate --workspace=@payroll/api",
+    "prisma:migrate": "npm run prisma:migrate --workspace=@payroll/api"
+  }
+}

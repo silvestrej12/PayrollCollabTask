@@ -1,0 +1,57 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: "en-US"
+early_access: false
+
+reviews:
+  # "chill" for standard reviews, "assertive" for stricter/more detailed feedback
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+
+  path_filters:
+    - "!**/dist/**"
+    - "!**/build/**"
+    - "!**/node_modules/**"
+    - "!**/*.lock"
+    - "!**/package-lock.json"
+    - "!**/pnpm-lock.yaml"
+    - "!**/yarn.lock"
+    - "!**/*.min.*"
+
+  path_instructions:
+    - path: "apps/api/src/**"
+      instructions: |
+        - Verify 5-role RBAC guards (OWNER, ACCOUNTANT, PAYROLL_OFFICER, BRANCH_MANAGER, EMPLOYEE) and BranchScopeGuard isolation:
+          - Branch Manager strictly scoped to home_branch_id.
+          - Employee strictly scoped to own user_id.
+          - Accountant blocked from editing attendance.
+          - Owner blocked from editing APPROVED/FINALIZED payroll.
+          - Payroll Officer blocked from approving payroll where preparedById === currentUser.id.
+          - All 5 roles have personal clock-in/clock-out access; self-approval of attendance/OT/leave is prohibited.
+        - Ensure monetary calculations use Decimal utilities (never native JS floats) and HALF_UP rounding at line-item boundaries.
+        - Ensure Journal Entry approval asserts totalDebits.equals(totalCredits) inside a database transaction and rolls back if unbalanced.
+        - Ensure zero hardcoded statutory rates, tax brackets, minimum wages, or cutoff dates; use effective-dated lookups via getActiveRate().
+        - Ensure attendance timestamps are server-generated in UTC (timestamptz) and displayed in Asia/Manila.
+    - path: "apps/api/prisma/**"
+      instructions: |
+        - Monetary columns must use Decimal types with explicit precision/scale.
+        - Foreign keys (including homeBranchId) must be indexed.
+        - Non-voided payroll rows must enforce idempotency on (employeeId, payrollPeriodId).
+        - AuditLog must capture actor (userId), action, entity, timestamp, oldValue, and newValue.
+    - path: "apps/web/src/**"
+      instructions: |
+        - Verify accessible UI components, 5-role navigation & branch scoping, Asia/Manila timestamps, and PHP (₱) currency formatting.
+
+chat:
+  auto_reply: true

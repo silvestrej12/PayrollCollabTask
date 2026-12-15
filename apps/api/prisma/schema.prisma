@@ -1,0 +1,707 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum RoleCode {
+  OWNER
+  ACCOUNTANT
+  PAYROLL_OFFICER
+  BRANCH_MANAGER
+  EMPLOYEE
+}
+
+enum EmploymentStatus {
+  ACTIVE
+  PROBATIONARY
+  ON_LEAVE
+  RESIGNED
+  TERMINATED
+  INACTIVE
+}
+
+enum SalaryType {
+  MONTHLY
+  DAILY
+  HOURLY
+}
+
+enum AttendanceEventType {
+  CLOCK_IN
+  CLOCK_OUT
+}
+
+enum AttendanceRecordStatus {
+  INCOMPLETE
+  COMPLETE
+  APPROVED
+  ADJUSTED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum LeaveType {
+  SIL
+  SICK
+  VACATION
+  MATERNITY
+  PATERNITY
+  SOLO_PARENT
+  UNPAID
+}
+
+enum PayrollFrequency {
+  SEMI_MONTHLY
+  MONTHLY
+  WEEKLY
+}
+
+enum ContributionSplitPolicy {
+  SPLIT_50_50
+  END_OF_MONTH_FULL
+}
+
+enum PayrollStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  FINALIZED
+  REVERSED
+  VOIDED
+}
+
+enum HolidayType {
+  REGULAR
+  SPECIAL_NON_WORKING
+  SPECIAL_WORKING
+}
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  REVENUE
+  EXPENSE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  VOIDED
+}
+
+// ============================================================================
+// Authentication, RBAC & Multi-Branch (Track A)
+// ============================================================================
+
+model Branch {
+  id                String          @id @default(uuid())
+  code              String          @unique
+  name              String
+  region            String          // e.g., "Region VII - Central Visayas"
+  geographicalClass String          // e.g., "Class A"
+  address           String?
+  isActive          Boolean         @default(true)
+  users             User[]
+  employees         Employee[]
+  payrollPeriods    PayrollPeriod[]
+  createdAt         DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime        @updatedAt @db.Timestamptz(6)
+
+  @@map("branches")
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  code        RoleCode         @unique
+  name        String
+  description String?
+  users       User[]
+  permissions RolePermission[]
+  createdAt   DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(6)
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  description String?
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id                 String               @id @default(uuid())
+  email              String               @unique
+  passwordHash       String
+  roleId             String
+  role               Role                 @relation(fields: [roleId], references: [id])
+  homeBranchId       String?
+  homeBranch         Branch?              @relation(fields: [homeBranchId], references: [id])
+  isActive           Boolean              @default(true)
+  employee           Employee?
+  auditLogs          AuditLog[]
+  approvals          AttendanceApproval[] @relation("AttendanceApprover")
+  preparedPayrolls   PayrollPeriod[]      @relation("PayrollPreparer")
+  approvedPayrolls   PayrollPeriod[]      @relation("PayrollApprover")
+  createdAt          DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime             @updatedAt @db.Timestamptz(6)
+
+  @@index([roleId])
+  @@index([homeBranchId])
+  @@map("users")
+}
+
+// ============================================================================
+// Client Settings (Track B — Zero Hardcoded Cutoffs/Policies)
+// ============================================================================
+
+model ClientSetting {
+  id                       String                  @id @default(uuid())
+  companyName              String
+  timezone                 String                  @default("Asia/Manila")
+  payrollFrequency         PayrollFrequency        @default(SEMI_MONTHLY)
+  firstCutoffStartDay      Int                     @default(26)
+  firstCutoffEndDay        Int                     @default(10)
+  firstPayday              Int                     @default(15)
+  secondCutoffStartDay     Int                     @default(11)
+  secondCutoffEndDay       Int                     @default(25)
+  secondPayday             Int                     @default(30)
+  contributionSplitPolicy  ContributionSplitPolicy @default(SPLIT_50_50)
+  isRetailServiceUnder10   Boolean                 @default(false)
+  createdAt                DateTime                @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime                @updatedAt @db.Timestamptz(6)
+
+  @@map("client_settings")
+}
+
+// ============================================================================
+// Employees & Compensation (Track A)
+// ============================================================================
+
+model Department {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  employees Employee[]
+  createdAt DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(6)
+
+  @@map("departments")
+}
+
+model Position {
+  id        String     @id @default(uuid())
+  title     String     @unique
+  employees Employee[]
+  createdAt DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(6)
+
+  @@map("positions")
+}
+
+model Employee {
+  id                       String                 @id @default(uuid())
+  employeeCode             String                 @unique
+  userId                   String?                @unique
+  user                     User?                  @relation(fields: [userId], references: [id])
+  homeBranchId             String
+  homeBranch               Branch                 @relation(fields: [homeBranchId], references: [id])
+  firstName                String
+  middleName               String?
+  lastName                 String
+  contactNumber            String?
+  address                  String?
+  hireDate                 DateTime               @db.Date
+  employmentStatus         EmploymentStatus       @default(ACTIVE)
+  employmentClassification String
+  departmentId             String?
+  department               Department?            @relation(fields: [departmentId], references: [id])
+  positionId               String?
+  position                 Position?              @relation(fields: [positionId], references: [id])
+  workScheduleId           String?
+  workSchedule             WorkSchedule?          @relation(fields: [workScheduleId], references: [id])
+
+  contracts                EmploymentContract[]
+  salaryHistory            SalaryHistory[]
+  allowances               Allowance[]
+  attendanceEvents         AttendanceEvent[]
+  attendanceRecords        AttendanceRecord[]
+  attendanceAdjustments    AttendanceAdjustment[]
+  overtimeRequests         OvertimeRequest[]
+  leaveRequests            LeaveRequest[]
+  payrolls                 Payroll[]
+  paymentRecords           PaymentRecord[]
+
+  createdAt                DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime               @updatedAt @db.Timestamptz(6)
+
+  @@index([homeBranchId])
+  @@index([departmentId])
+  @@index([positionId])
+  @@index([workScheduleId])
+  @@map("employees")
+}
+
+model EmploymentContract {
+  id            String    @id @default(uuid())
+  employeeId    String
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  contractType  String
+  startDate     DateTime  @db.Date
+  endDate       DateTime? @db.Date
+  isMinimumWage Boolean   @default(false)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([employeeId])
+  @@map("employment_contracts")
+}
+
+model SalaryHistory {
+  id            String     @id @default(uuid())
+  employeeId    String
+  employee      Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  salaryType    SalaryType
+  rate          Decimal    @db.Decimal(14, 2)
+  effectiveDate DateTime   @db.Date
+  endDate       DateTime?  @db.Date
+  reason        String?
+  createdAt     DateTime   @default(now()) @db.Timestamptz(6)
+
+  @@index([employeeId, effectiveDate])
+  @@map("salary_history")
+}
+
+model Allowance {
+  id            String    @id @default(uuid())
+  employeeId    String
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  name          String
+  amount        Decimal   @db.Decimal(14, 2)
+  isTaxable     Boolean   @default(true)
+  isDeMinimis   Boolean   @default(false)
+  effectiveDate DateTime  @db.Date
+  endDate       DateTime? @db.Date
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([employeeId])
+  @@map("allowances")
+}
+
+// ============================================================================
+// Attendance, Overtime & Leave (Track A — All 5 Staff Roles)
+// ============================================================================
+
+model WorkSchedule {
+  id                  String     @id @default(uuid())
+  name                String     @unique
+  startTime           String     // HH:mm in Asia/Manila (e.g., "08:00" or "22:00")
+  endTime             String     // HH:mm in Asia/Manila (e.g., "17:00" or "07:00")
+  mealBreakMinutes    Int        @default(60)
+  restDays            Int[]      // 0 = Sunday ... 6 = Saturday
+  shiftClassification String     @default("REGULAR")
+  isOvernight         Boolean    @default(false)
+  employees           Employee[]
+  createdAt           DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime   @updatedAt @db.Timestamptz(6)
+
+  @@map("work_schedules")
+}
+
+/// Raw immutable clock-in / clock-out events generated with server timestamps
+model AttendanceEvent {
+  id         String              @id @default(uuid())
+  employeeId String
+  employee   Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  eventType  AttendanceEventType
+  occurredAt DateTime            @default(now()) @db.Timestamptz(6)
+  sourceIp   String?
+  userAgent  String?
+  notes      String?
+  createdAt  DateTime            @default(now()) @db.Timestamptz(6)
+
+  @@index([employeeId, occurredAt])
+  @@map("attendance_events")
+}
+
+/// Processed daily attendance summary derived from raw events
+model AttendanceRecord {
+  id               String                 @id @default(uuid())
+  employeeId       String
+  employee         Employee               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workDate         DateTime               @db.Date
+  timeIn           DateTime?              @db.Timestamptz(6)
+  timeOut          DateTime?              @db.Timestamptz(6)
+  regularMinutes   Int                    @default(0)
+  overtimeMinutes  Int                    @default(0)
+  nightDiffMinutes Int                    @default(0)
+  lateMinutes      Int                    @default(0)
+  undertimeMinutes Int                    @default(0)
+  status           AttendanceRecordStatus @default(INCOMPLETE)
+  adjustments      AttendanceAdjustment[]
+  createdAt        DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime               @updatedAt @db.Timestamptz(6)
+
+  @@unique([employeeId, workDate])
+  @@index([workDate])
+  @@map("attendance_records")
+}
+
+/// Separate correction requests; original attendance_events remain untouched
+model AttendanceAdjustment {
+  id                 String               @id @default(uuid())
+  employeeId         String
+  employee           Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  attendanceRecordId String?
+  attendanceRecord   AttendanceRecord?    @relation(fields: [attendanceRecordId], references: [id])
+  workDate           DateTime             @db.Date
+  requestedTimeIn    DateTime?            @db.Timestamptz(6)
+  requestedTimeOut   DateTime?            @db.Timestamptz(6)
+  reason             String
+  status             ApprovalStatus       @default(PENDING)
+  approvals          AttendanceApproval[]
+  createdAt          DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime             @updatedAt @db.Timestamptz(6)
+
+  @@index([employeeId, status])
+  @@index([attendanceRecordId])
+  @@map("attendance_adjustments")
+}
+
+/// Approval audit trail enforcing non-self-approval in application logic
+model AttendanceApproval {
+  id           String               @id @default(uuid())
+  adjustmentId String
+  adjustment   AttendanceAdjustment @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  approverId   String
+  approver     User                 @relation("AttendanceApprover", fields: [approverId], references: [id])
+  decision     ApprovalStatus
+  remarks      String?
+  decidedAt    DateTime             @default(now()) @db.Timestamptz(6)
+
+  @@index([adjustmentId])
+  @@index([approverId])
+  @@map("attendance_approvals")
+}
+
+model OvertimeRequest {
+  id          String         @id @default(uuid())
+  employeeId  String
+  employee    Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workDate    DateTime       @db.Date
+  minutes     Int
+  reason      String
+  status      ApprovalStatus @default(PENDING)
+  approverId  String?
+  decidedAt   DateTime?      @db.Timestamptz(6)
+  createdAt   DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(6)
+
+  @@index([employeeId, workDate])
+  @@map("overtime_requests")
+}
+
+model LeaveRequest {
+  id          String         @id @default(uuid())
+  employeeId  String
+  employee    Employee       @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveType   LeaveType
+  startDate   DateTime       @db.Date
+  endDate     DateTime       @db.Date
+  days        Decimal        @db.Decimal(5, 2)
+  reason      String
+  status      ApprovalStatus @default(PENDING)
+  approverId  String?
+  decidedAt   DateTime?      @db.Timestamptz(6)
+  createdAt   DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(6)
+
+  @@index([employeeId, status])
+  @@map("leave_requests")
+}
+
+// ============================================================================
+// Payroll (Track B — Maker-Checker & Non-Voided Idempotency)
+// ============================================================================
+
+model PayrollPeriod {
+  id               String           @id @default(uuid())
+  code             String           @unique
+  branchId         String?          // null = all branches run
+  branch           Branch?          @relation(fields: [branchId], references: [id])
+  frequency        PayrollFrequency @default(SEMI_MONTHLY)
+  startDate        DateTime         @db.Date
+  endDate          DateTime         @db.Date
+  payDate          DateTime         @db.Date
+  attributionYear  Int
+  attributionMonth Int
+  status           PayrollStatus    @default(DRAFT)
+  preparedById     String?
+  preparedBy       User?            @relation("PayrollPreparer", fields: [preparedById], references: [id])
+  approvedById     String?
+  approvedBy       User?            @relation("PayrollApprover", fields: [approvedById], references: [id])
+  approvedAt       DateTime?        @db.Timestamptz(6)
+  payrolls         Payroll[]
+  createdAt        DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime         @updatedAt @db.Timestamptz(6)
+
+  @@index([branchId])
+  @@index([attributionYear, attributionMonth])
+  @@map("payroll_periods")
+}
+
+model Payroll {
+  id                   String             @id @default(uuid())
+  payrollPeriodId      String
+  payrollPeriod        PayrollPeriod      @relation(fields: [payrollPeriodId], references: [id])
+  employeeId           String
+  employee             Employee           @relation(fields: [employeeId], references: [id])
+  /// Idempotency key set to "<payrollPeriodId>:<employeeId>" for non-voided rows; null when VOIDED/REVERSED
+  activeIdempotencyKey String?            @unique
+  grossPay             Decimal            @db.Decimal(14, 2)
+  totalDeductions      Decimal            @db.Decimal(14, 2)
+  totalEmployerContrib Decimal            @db.Decimal(14, 2)
+  netPay               Decimal            @db.Decimal(14, 2)
+  warnings             Json?
+  status               PayrollStatus      @default(DRAFT)
+  finalizedAt          DateTime?          @db.Timestamptz(6)
+  items                PayrollItem[]
+  deductions           PayrollDeduction[]
+  payslip              Payslip?
+  paymentRecords       PaymentRecord[]
+  journalEntries       JournalEntry[]
+  createdAt            DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @db.Timestamptz(6)
+
+  @@index([payrollPeriodId, employeeId])
+  @@index([employeeId])
+  @@map("payroll")
+}
+
+model PayrollItem {
+  id          String   @id @default(uuid())
+  payrollId   String
+  payroll     Payroll  @relation(fields: [payrollId], references: [id], onDelete: Cascade)
+  code        String
+  description String
+  amount      Decimal  @db.Decimal(14, 2)
+  isTaxable   Boolean  @default(true)
+
+  @@index([payrollId])
+  @@map("payroll_items")
+}
+
+model PayrollDeduction {
+  id             String  @id @default(uuid())
+  payrollId      String
+  payroll        Payroll @relation(fields: [payrollId], references: [id], onDelete: Cascade)
+  code           String
+  description    String
+  employeeAmount Decimal @db.Decimal(14, 2)
+  employerAmount Decimal @default(0) @db.Decimal(14, 2)
+
+  @@index([payrollId])
+  @@map("payroll_deductions")
+}
+
+model Payslip {
+  id          String   @id @default(uuid())
+  payrollId   String   @unique
+  payroll     Payroll  @relation(fields: [payrollId], references: [id], onDelete: Cascade)
+  referenceNo String   @unique
+  generatedAt DateTime @default(now()) @db.Timestamptz(6)
+  payloadJson Json
+
+  @@map("payslips")
+}
+
+// ============================================================================
+// Effective-Dated Rate Tables (Track B)
+// ============================================================================
+
+model WageOrder {
+  id                String            @id @default(uuid())
+  reference         String            @unique
+  region            String
+  effectiveDate     DateTime          @db.Date
+  supersedingOrder  String?
+  sourcePublication String?
+  verifiedAt        DateTime?         @db.Timestamptz(6)
+  rates             MinimumWageRate[]
+  createdAt         DateTime          @default(now()) @db.Timestamptz(6)
+
+  @@map("wage_orders")
+}
+
+model MinimumWageRate {
+  id                String    @id @default(uuid())
+  wageOrderId       String
+  wageOrder         WageOrder @relation(fields: [wageOrderId], references: [id], onDelete: Cascade)
+  geographicalClass String
+  industrySector    String?
+  dailyMinimumWage  Decimal   @db.Decimal(14, 2)
+  effectiveDate     DateTime  @db.Date
+
+  @@index([wageOrderId, effectiveDate])
+  @@map("minimum_wage_rates")
+}
+
+model LaborRule {
+  id            String    @id @default(uuid())
+  code          String
+  description   String
+  multiplier    Decimal   @db.Decimal(8, 4)
+  effectiveDate DateTime  @db.Date
+  endDate       DateTime? @db.Date
+
+  @@unique([code, effectiveDate])
+  @@map("labor_rules")
+}
+
+model HolidayCalendar {
+  id          String      @id @default(uuid())
+  holidayDate DateTime    @db.Date
+  name        String
+  holidayType HolidayType
+  region      String?     // null = nationwide
+
+  @@unique([holidayDate, name])
+  @@map("holiday_calendar")
+}
+
+model TaxTable {
+  id            String           @id @default(uuid())
+  frequency     PayrollFrequency
+  bracketOrder  Int
+  minTaxable    Decimal          @db.Decimal(14, 2)
+  maxTaxable    Decimal?         @db.Decimal(14, 2)
+  baseTax       Decimal          @db.Decimal(14, 2)
+  excessRate    Decimal          @db.Decimal(8, 4)
+  effectiveDate DateTime         @db.Date
+  endDate       DateTime?        @db.Date
+
+  @@index([frequency, effectiveDate])
+  @@map("tax_tables")
+}
+
+model ContributionTable {
+  id            String    @id @default(uuid())
+  agency        String    // SSS, PHILHEALTH, PAGIBIG
+  minSalary     Decimal   @db.Decimal(14, 2)
+  maxSalary     Decimal?  @db.Decimal(14, 2)
+  employeeShare Decimal   @db.Decimal(14, 4)
+  employerShare Decimal   @db.Decimal(14, 4)
+  ecShare       Decimal   @default(0) @db.Decimal(14, 2)
+  isPercentage  Boolean   @default(false)
+  effectiveDate DateTime  @db.Date
+  endDate       DateTime? @db.Date
+
+  @@index([agency, effectiveDate])
+  @@map("contribution_tables")
+}
+
+// ============================================================================
+// Basic Payroll Accounting & Payments (Track B)
+// ============================================================================
+
+model ChartOfAccount {
+  id           String             @id @default(uuid())
+  code         String             @unique
+  name         String
+  accountType  AccountType
+  isActive     Boolean            @default(true)
+  journalLines JournalEntryLine[]
+
+  @@map("chart_of_accounts")
+}
+
+model JournalEntry {
+  id          String             @id @default(uuid())
+  referenceNo String             @unique
+  payrollId   String?
+  payroll     Payroll?           @relation(fields: [payrollId], references: [id])
+  entryDate   DateTime           @db.Date
+  description String
+  lines       JournalEntryLine[]
+  createdAt   DateTime           @default(now()) @db.Timestamptz(6)
+
+  @@index([payrollId])
+  @@map("journal_entries")
+}
+
+model JournalEntryLine {
+  id             String         @id @default(uuid())
+  journalEntryId String
+  journalEntry   JournalEntry   @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  accountId      String
+  account        ChartOfAccount @relation(fields: [accountId], references: [id])
+  debit          Decimal        @default(0) @db.Decimal(14, 2)
+  credit         Decimal        @default(0) @db.Decimal(14, 2)
+
+  @@index([journalEntryId])
+  @@index([accountId])
+  @@map("journal_entry_lines")
+}
+
+model PaymentRecord {
+  id                   String        @id @default(uuid())
+  payrollId            String
+  payroll              Payroll       @relation(fields: [payrollId], references: [id])
+  employeeId           String
+  employee             Employee      @relation(fields: [employeeId], references: [id])
+  paymentDate          DateTime      @db.Timestamptz(6)
+  paymentMethod        String
+  amountPaid           Decimal       @db.Decimal(14, 2)
+  status               PaymentStatus @default(PENDING)
+  transactionReference String?
+  createdAt            DateTime      @default(now()) @db.Timestamptz(6)
+
+  @@index([payrollId])
+  @@index([employeeId])
+  @@map("payment_records")
+}
+
+// ============================================================================
+// Global Audit Log (Track B — Who, What, When, Old Value, New Value)
+// ============================================================================
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  oldValue   Json?
+  newValue   Json?
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@map("audit_logs")
+}
