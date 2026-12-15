@@ -18,9 +18,9 @@ const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
 
 const manilaDateFormatter = new Intl.DateTimeFormat('en-PH', {
   timeZone: 'Asia/Manila',
-  weekday: 'long',
+  weekday: 'short',
   year: 'numeric',
-  month: 'long',
+  month: 'short',
   day: 'numeric',
 });
 
@@ -101,13 +101,13 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
     setError(null);
 
     if (!employeeCode.trim()) {
-      setError('Enter your Employee Code (e.g. EMP-001).');
+      setError('Enter your employee code (for example, EMP-001) to continue.');
       return;
     }
 
     if (!/^\d{6}$/.test(totpCode.trim())) {
       setError(
-        'Enter the 6-digit refreshing PIN shown in your mobile authenticator app.',
+        'Enter the 6-digit refreshing PIN shown in your mobile companion app.',
       );
       return;
     }
@@ -134,52 +134,52 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
   };
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+    <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
-            Passwordless Shift Sign-In &bull; {STAFF_ROLE_LABELS[role]}
+        <div className="max-w-2xl">
+          <p className="text-[13px] font-semibold text-royal">
+            Passwordless shift sign-in &bull; {STAFF_ROLE_LABELS[role]}
           </p>
-          <h2 className="mt-1 text-xl font-semibold text-slate-900">
-            Scan Website QR or Enter Refreshing PIN
+          <h2 className="mt-1 text-[17px] font-bold leading-6 text-ink">
+            Scan website QR or enter refreshing PIN
           </h2>
-          <p className="mt-1 text-sm text-slate-600">
-            No email or password needed. Scan this QR with your signed-in mobile
-            app or enter your 6-digit refreshing PIN to sign in and clock in.
-            Logging out automatically clocks you out.
+          <p className="mt-1 text-[14px] leading-5 text-muted">
+            Scan this QR with your signed-in mobile companion app or enter your
+            6-digit refreshing PIN to sign in and clock in. Logging out
+            automatically clocks you out.
           </p>
         </div>
 
         <span
-          className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium ${
+          className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${
             isClockedIn
-              ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+              ? 'bg-paid-bg text-paid-fg'
               : isSignedIn
-                ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
-                : 'bg-slate-100 text-slate-700 ring-1 ring-slate-200'
+                ? 'bg-pending-bg text-pending-fg'
+                : 'bg-bg text-muted'
           }`}
         >
           {isClockedIn
-            ? 'Signed In & Clocked In'
+            ? 'Signed in & clocked in'
             : isSignedIn
-              ? 'Signed In (View Only)'
-              : 'Signed Out / Clocked Out'}
+              ? 'Signed in (view only)'
+              : 'Signed out'}
         </span>
       </div>
 
-      <div className="mt-6 rounded-lg bg-slate-50 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="mt-5 rounded-[12px] border border-border bg-bg p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
           <div>
-            <p className="text-3xl font-bold tabular-nums text-slate-900">
+            <p className="text-[30px] font-extrabold leading-[38px] tabular-nums text-ink">
               {manilaTimeFormatter.format(now)}
             </p>
-            <p className="text-sm text-slate-600">
+            <p className="text-[13px] font-medium text-muted">
               {manilaDateFormatter.format(now)} (PST)
             </p>
           </div>
 
           {!isSignedIn ? (
-            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+            <label className="flex cursor-pointer items-center gap-2.5 text-[13px] font-medium text-ink">
               <input
                 type="checkbox"
                 checked={viewOnlyOffShift}
@@ -188,7 +188,7 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
                   setViewOnlyOffShift(next);
                   refreshQr(next);
                 }}
-                className="rounded border-slate-300 text-indigo-600"
+                className="h-4 w-4 rounded border-border accent-royal"
               />
               Off-shift view only (don&apos;t clock in)
             </label>
@@ -196,56 +196,57 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
             <button
               type="button"
               onClick={handleLogOutAndClockOut}
-              className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800"
+              className="h-[46px] rounded-btn border border-border bg-surface px-5 text-sm font-bold text-navy transition hover:bg-bg"
             >
-              {isClockedIn ? 'Log Out & Auto Clock Out' : 'Log Out'}
+              {isClockedIn ? 'Log out & auto clock out' : 'Log out'}
             </button>
           )}
         </div>
 
         {!isSignedIn && (
           <div className="mt-5 grid gap-6 md:grid-cols-2 md:items-center">
-            {/* Left: Website-Generated Scannable QR Code */}
-            <div className="flex flex-col items-center rounded-lg border border-slate-200 bg-white p-4 text-center">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Option 1: Scan with Mobile App
+            {/* Option 1: Website-Generated Scannable QR Code */}
+            <div className="flex flex-col items-center rounded-card border border-border bg-surface p-5 text-center">
+              <p className="text-[13px] font-semibold text-muted">
+                Option 1: Scan with mobile app
               </p>
-              <div className="mt-3 rounded-lg border border-slate-100 bg-white p-2 shadow-inner">
+              <div className="mt-3 rounded-[12px] border border-border bg-white p-3">
                 <QRCodeSVG
                   value={qrChallenge.qrPayload}
                   size={152}
                   level="M"
+                  fgColor="#0B2A6F"
                 />
               </div>
-              <div className="mt-3 flex items-center gap-3 text-xs text-slate-600">
+              <div className="mt-3 flex items-center gap-3 text-[13px] text-muted">
                 <span className="tabular-nums">
-                  Refreshes in <strong>{secondsLeft}s</strong>
+                  Refreshes in <strong className="text-ink">{secondsLeft}s</strong>
                 </span>
                 <button
                   type="button"
                   onClick={() => refreshQr()}
-                  className="font-semibold text-indigo-600 hover:text-indigo-700"
+                  className="font-semibold text-royal transition hover:underline"
                 >
                   Refresh QR
                 </button>
               </div>
-              <p className="mt-1 text-[11px] text-slate-400">
+              <p className="mt-1 text-xs tabular-nums text-muted">
                 Challenge ID: {qrChallenge.challengeId.slice(0, 10)}&hellip;
               </p>
             </div>
 
-            {/* Right: Passwordless Employee Code + 6-Digit Refreshing PIN */}
-            <div className="space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Option 2: Enter Refreshing PIN
+            {/* Option 2: Passwordless Employee Code + 6-Digit Refreshing PIN */}
+            <div className="space-y-3.5">
+              <p className="text-[13px] font-semibold text-muted">
+                Option 2: Enter refreshing PIN
               </p>
 
               <div>
                 <label
                   htmlFor="staff-emp-code"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-[13px] font-medium text-muted"
                 >
-                  Employee Code
+                  Employee code
                 </label>
                 <input
                   id="staff-emp-code"
@@ -253,16 +254,16 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
                   value={employeeCode}
                   onChange={(e) => setEmployeeCode(e.target.value)}
                   placeholder="e.g. EMP-001"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  className="mt-1.5 h-[42px] w-full rounded-input border border-border bg-surface px-3.5 text-sm text-ink placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="refreshing-pin"
-                  className="block text-xs font-medium text-slate-700"
+                  className="block text-[13px] font-medium text-muted"
                 >
-                  6-Digit Refreshing PIN (from Mobile App)
+                  6-digit refreshing PIN
                 </label>
                 <input
                   id="refreshing-pin"
@@ -271,25 +272,25 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
                   maxLength={6}
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder="6-digit code (changes every 30s)"
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm tabular-nums tracking-widest text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  placeholder="6-digit code (rotates every 30s)"
+                  className="mt-1.5 h-[42px] w-full rounded-input border border-border bg-surface px-3.5 text-sm tabular-nums tracking-widest text-ink placeholder:tracking-normal placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
                 />
               </div>
 
               <button
                 type="button"
                 onClick={handlePinSignIn}
-                className="w-full rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                className="h-[46px] w-full rounded-btn bg-royal px-4 text-sm font-bold text-white transition hover:bg-navy"
               >
                 {viewOnlyOffShift
-                  ? 'Sign In (View Only)'
-                  : 'Sign In & Clock In'}
+                  ? 'Sign in (view only)'
+                  : 'Sign in & clock in'}
               </button>
 
               {error && (
                 <p
                   role="alert"
-                  className="text-xs font-medium text-rose-600"
+                  className="rounded-input bg-error-bg px-3 py-2 text-xs font-semibold text-error-fg"
                 >
                   {error}
                 </p>
@@ -299,29 +300,28 @@ export function ClockInOutCard({ role }: ClockInOutCardProps) {
         )}
       </div>
 
-      <p className="mt-4 text-xs text-slate-500">
-        Each staff account has a unique cryptographic TOTP secret—no cron jobs
-        or GitHub Actions needed. Refreshing PINs rotate every 30 seconds and
-        are single-use.
+      <p className="mt-4 text-[13px] text-muted">
+        Each staff account has a unique cryptographic TOTP secret. Refreshing
+        PINs rotate every 30 seconds and are single-use.
       </p>
 
       {logs.length > 0 && (
-        <div className="mt-5 border-t border-slate-100 pt-4">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Recent Session Events
+        <div className="mt-5 border-t border-border pt-4">
+          <h3 className="text-[13px] font-semibold text-muted">
+            Recent session events
           </h3>
-          <ul className="mt-2 divide-y divide-slate-100 text-sm">
+          <ul className="mt-2 divide-y divide-border text-sm">
             {logs.map((item) => (
               <li
                 key={item.id}
-                className="flex items-center justify-between py-2"
+                className="flex h-[52px] items-center justify-between"
               >
-                <span className="font-medium text-slate-800">
+                <span className="font-medium text-ink">
                   {item.eventType === 'CLOCK_IN'
-                    ? 'Sign In → Clock In'
-                    : 'Log Out → Auto Clock Out'}
+                    ? 'Sign in → Clock in'
+                    : 'Log out → Auto clock out'}
                 </span>
-                <span className="tabular-nums text-slate-600">
+                <span className="tabular-nums font-medium text-muted">
                   {manilaTimeFormatter.format(new Date(item.occurredAt))}
                 </span>
               </li>
