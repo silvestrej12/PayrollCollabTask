@@ -45,7 +45,7 @@ const manilaDateFormatter = new Intl.DateTimeFormat('en-PH', {
 });
 
 function createFallbackChallenge(
-  autoClockIn: boolean,
+  _autoClockIn: boolean,
   durationSeconds: number,
 ): QrChallengeState {
   const challengeId = crypto.randomUUID().replace(/-/g, '');
@@ -54,12 +54,7 @@ function createFallbackChallenge(
     challengeId,
     expiresAt,
     source: 'local-demo',
-    qrPayload: JSON.stringify({
-      type: 'PAYROLL_WEB_LOGIN',
-      challengeId,
-      autoClockIn,
-      expiresAt,
-    }),
+    qrPayload: `PAYLO:${challengeId}`,
   };
 }
 
@@ -365,8 +360,15 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
             <p className="text-base font-bold text-ink">
               Scan with mobile app to sign in
             </p>
-            <div className="mt-4">
-              <QRCodeSVG value={qrChallenge.qrPayload} size={224} level="M" />
+            <div className="mt-4 rounded-xl bg-white p-2">
+              <QRCodeSVG
+                value={qrChallenge.qrPayload}
+                size={240}
+                level="L"
+                marginSize={4}
+                bgColor="#FFFFFF"
+                fgColor="#000000"
+              />
             </div>
 
             {/* Reference Code (Challenge ID) with 1-click Copy */}

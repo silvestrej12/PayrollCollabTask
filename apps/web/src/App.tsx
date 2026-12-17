@@ -3,10 +3,25 @@ import {
   ClockInOutCard,
   SignedInSession,
 } from './components/ClockInOutCard';
+import { PayrollPage } from './pages/PayrollPage';
+import { PeoplePage } from './pages/PeoplePage';
+import { ReportsPage } from './pages/ReportsPage';
+import { SettingsPage } from './pages/SettingsPage';
+import { TimePage } from './pages/TimePage';
 import { AttendanceLogItem, STAFF_ROLE_LABELS, StaffRole } from './types/auth';
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
+
+// Set to true to require full-page QR / Refreshing PIN sign-in before entering the app
+const REQUIRE_SIGN_IN = false;
+
+const DEV_BYPASS_SESSION: SignedInSession = {
+  accessToken: null,
+  employeeCode: 'EMP-001',
+  isClockedIn: true,
+  clockInAt: null,
+};
 
 type NavSection =
   | 'dashboard'
@@ -98,16 +113,10 @@ const RUN_STEPS = [
   { label: 'Pay out', state: 'upcoming' as const },
 ];
 
-const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
-  timeZone: 'Asia/Manila',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hour12: true,
-});
-
 export function App() {
-  const [session, setSession] = useState<SignedInSession | null>(null);
+  const [session, setSession] = useState<SignedInSession | null>(() =>
+    REQUIRE_SIGN_IN ? null : DEV_BYPASS_SESSION,
+  );
   const [activeRole, setActiveRole] = useState<StaffRole>('OWNER');
   const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
   const [searchQuery, setSearchQuery] = useState('');
@@ -310,40 +319,27 @@ export function App() {
             </span>
           </div>
 
-          {activeNav === 'time' ? (
-            <section className="rounded-card border border-border bg-surface p-7 shadow-paylo">
-              <h2 className="text-xl font-bold text-ink">
-                Shift activity (Asia/Manila)
-              </h2>
-              <p className="mt-1 text-base text-muted">
-                Your shift starts automatically when you sign in and ends
-                automatically when you click Log out.
-              </p>
-
-              {logs.length > 0 ? (
-                <ul className="mt-5 divide-y divide-border text-base">
-                  {logs.map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex items-center justify-between py-4"
-                    >
-                      <span className="font-semibold text-ink">
-                        {item.eventType === 'CLOCK_IN'
-                          ? 'Sign in → Clock in'
-                          : 'Log out → Auto clock out'}
-                      </span>
-                      <span className="tabular-nums text-muted">
-                        {manilaTimeFormatter.format(new Date(item.occurredAt))}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-5 text-base text-muted">
-                  No clock events recorded in this session yet.
-                </p>
-              )}
-            </section>
+          {activeNav === 'people' ? (
+            <PeoplePage
+              activeRole={activeRole}
+              currentEmployeeCode={session.employeeCode}
+              searchQuery={searchQuery}
+            />
+          ) : activeNav === 'payroll' ? (
+            <PayrollPage
+              activeRole={activeRole}
+              currentEmployeeCode={session.employeeCode}
+            />
+          ) : activeNav === 'time' ? (
+            <TimePage
+              activeRole={activeRole}
+              currentEmployeeCode={session.employeeCode}
+              logs={logs}
+            />
+          ) : activeNav === 'reports' ? (
+            <ReportsPage activeRole={activeRole} />
+          ) : activeNav === 'settings' ? (
+            <SettingsPage activeRole={activeRole} />
           ) : (
             <>
               {/* Hero Run Card + Right Side Cards */}
