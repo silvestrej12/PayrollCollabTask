@@ -26,12 +26,7 @@ export class QrChallengeService {
       },
     });
 
-    const qrPayload = JSON.stringify({
-      type: 'PAYROLL_WEB_LOGIN',
-      challengeId,
-      autoClockIn,
-      expiresAt: expiresAt.getTime(),
-    });
+    const qrPayload = `PAYLO:${challengeId}`;
 
     await this.prisma.qrLoginChallenge.create({
       data: {

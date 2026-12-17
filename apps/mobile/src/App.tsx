@@ -38,6 +38,10 @@ function extractChallengeId(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
+  if (trimmed.startsWith('PAYLO:')) {
+    return trimmed.slice('PAYLO:'.length).trim() || null;
+  }
+
   if (trimmed.startsWith('{')) {
     try {
       const parsed = JSON.parse(trimmed) as { challengeId?: string };
