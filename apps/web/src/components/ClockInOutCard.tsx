@@ -1,11 +1,13 @@
 import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { AttendanceLogItem } from '../types/auth';
+import { AttendanceLogItem, StaffRole } from '../types/auth';
 
 export interface SignedInSession {
   accessToken: string | null;
   employeeCode: string;
+  email?: string;
+  role?: StaffRole;
   isClockedIn: boolean;
   clockInAt: string | null;
 }
@@ -77,7 +79,12 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
   const [secondsLeft, setSecondsLeft] = useState<number>(60);
 
   const completeSignIn = useCallback(
-    (token: string | null, code: string, autoClockedIn: boolean) => {
+    (
+      token: string | null,
+      code: string,
+      autoClockedIn: boolean,
+      meta?: { email?: string; role?: StaffRole },
+    ) => {
       const timestamp = new Date().toISOString();
       const log: AttendanceLogItem | undefined = autoClockedIn
         ? {
@@ -91,6 +98,8 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
         {
           accessToken: token,
           employeeCode: code || 'STAFF',
+          email: meta?.email,
+          role: meta?.role,
           isClockedIn: autoClockedIn,
           clockInAt: autoClockedIn ? timestamp : null,
         },
@@ -101,10 +110,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
   );
 
   const requestNewQrChallenge = useCallback(
-    async (
-      offShift = viewOnlyOffShift,
-      durationSeconds: number = qrDuration,
-    ) => {
+    async (offShift: boolean, durationSeconds: number) => {
       try {
         const res = await fetch(`${API_BASE}/auth/qr-challenge`, {
           method: 'POST',
@@ -138,12 +144,12 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
         setSecondsLeft(durationSeconds);
       }
     },
-    [viewOnlyOffShift, qrDuration],
+    [],
   );
 
   useEffect(() => {
-    void requestNewQrChallenge(false, 60);
-  }, [requestNewQrChallenge]);
+    void requestNewQrChallenge(viewOnlyOffShift, qrDuration);
+  }, [viewOnlyOffShift, qrDuration, requestNewQrChallenge]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -176,7 +182,11 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
         const data = (await res.json()) as {
           status: 'PENDING' | 'APPROVED' | 'EXPIRED';
           accessToken?: string;
-          user?: { employee?: { employeeCode?: string } };
+          user?: {
+            email?: string;
+            role?: StaffRole;
+            employee?: { employeeCode?: string };
+          };
           attendance?: { autoClockInApplied?: boolean };
         };
 
@@ -184,7 +194,11 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
           completeSignIn(
             data.accessToken ?? null,
             data.user?.employee?.employeeCode ?? 'STAFF',
-            Boolean(data.attendance?.autoClockInApplied ?? !viewOnlyOffShift),
+            !viewOnlyOffShift || Boolean(data.attendance?.autoClockInApplied),
+            {
+              email: data.user?.email,
+              role: data.user?.role,
+            },
           );
         }
       } catch {
@@ -194,7 +208,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
 
     const pollTimer = window.setInterval(() => {
       void pollOnce();
-    }, 2500);
+    }, 1500);
 
     const channel = supabase
       ? supabase
@@ -262,12 +276,21 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
       if (res.ok) {
         const data = (await res.json()) as {
           accessToken?: string;
+          user?: {
+            email?: string;
+            role?: StaffRole;
+            employee?: { employeeCode?: string };
+          };
           attendance?: { autoClockInApplied?: boolean };
         };
         completeSignIn(
           data.accessToken ?? null,
-          employeeCode.trim(),
-          Boolean(data.attendance?.autoClockInApplied ?? !viewOnlyOffShift),
+          data.user?.employee?.employeeCode ?? employeeCode.trim(),
+          !viewOnlyOffShift || Boolean(data.attendance?.autoClockInApplied),
+          {
+            email: data.user?.email,
+            role: data.user?.role,
+          },
         );
         return;
       }
@@ -283,9 +306,13 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
         return;
       }
 
-      completeSignIn(null, employeeCode.trim(), !viewOnlyOffShift);
+      setError(
+        `Authentication server returned an error (HTTP ${res.status}). Make sure the API server is running.`,
+      );
     } catch {
-      completeSignIn(null, employeeCode.trim(), !viewOnlyOffShift);
+      setError(
+        'Cannot reach the authentication API server. Make sure `npm run dev:api` is running.',
+      );
     } finally {
       setSubmitting(false);
     }
@@ -406,7 +433,6 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
                     type="button"
                     onClick={() => {
                       setQrDuration(opt);
-                      void requestNewQrChallenge(viewOnlyOffShift, opt);
                     }}
                     className={`rounded-[8px] px-3 py-1 text-sm font-bold transition ${
                       qrDuration === opt
@@ -493,9 +519,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
                 type="checkbox"
                 checked={viewOnlyOffShift}
                 onChange={(e) => {
-                  const next = e.target.checked;
-                  setViewOnlyOffShift(next);
-                  void requestNewQrChallenge(next, qrDuration);
+                  setViewOnlyOffShift(e.target.checked);
                 }}
                 className="h-5 w-5 rounded border-border text-royal focus:ring-royal"
               />

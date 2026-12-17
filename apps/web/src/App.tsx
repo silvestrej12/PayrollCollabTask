@@ -119,6 +119,9 @@ export function App() {
     initialLog?: AttendanceLogItem,
   ) => {
     setSession(nextSession);
+    if (nextSession.role) {
+      setActiveRole(nextSession.role);
+    }
     if (initialLog) {
       setLogs((prev) => [initialLog, ...prev.slice(0, 9)]);
     }

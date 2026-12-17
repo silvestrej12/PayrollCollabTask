@@ -22,9 +22,21 @@ interface MobileProfile {
   totpSecret: string;
 }
 
-const API_BASE =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
+const DEFAULT_API_BASE = (
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api'
+).replace(/\/+$/, '');
 const TOKEN_STORAGE_KEY = 'payroll_mobile_token';
+const API_BASE_STORAGE_KEY = 'payroll_mobile_api_base';
+
+function normalizeApiBase(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_API_BASE;
+  if (trimmed.endsWith('/api')) return trimmed;
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return `${trimmed}/api`;
+  }
+  return trimmed;
+}
 
 const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
   timeZone: 'Asia/Manila',
@@ -51,6 +63,16 @@ function extractChallengeId(raw: string): string | null {
 }
 
 export function App() {
+  const [apiBase, setApiBase] = useState<string>(() => {
+    const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
+    return saved ? normalizeApiBase(saved) : DEFAULT_API_BASE;
+  });
+  const [apiBaseDraft, setApiBaseDraft] = useState<string>(() => {
+    const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
+    return saved ? normalizeApiBase(saved) : DEFAULT_API_BASE;
+  });
+  const [showServerConfig, setShowServerConfig] = useState(false);
+
   const [token, setToken] = useState<string | null>(() =>
     window.localStorage.getItem(TOKEN_STORAGE_KEY),
   );
@@ -80,30 +102,42 @@ export function App() {
     text: string;
   } | null>(null);
 
-  const loadMobileProfile = useCallback(async (authToken: string) => {
-    setLoadingProfile(true);
-    try {
-      const res = await fetch(`${API_BASE}/auth/mobile-profile`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
+  const handleSaveApiBase = () => {
+    const next = normalizeApiBase(apiBaseDraft);
+    window.localStorage.setItem(API_BASE_STORAGE_KEY, next);
+    setApiBase(next);
+    setApiBaseDraft(next);
+    setLoginError(null);
+    setShowServerConfig(false);
+  };
 
-      if (!res.ok) {
-        window.localStorage.removeItem(TOKEN_STORAGE_KEY);
-        setToken(null);
-        setProfile(null);
-        return;
+  const loadMobileProfile = useCallback(
+    async (authToken: string) => {
+      setLoadingProfile(true);
+      try {
+        const res = await fetch(`${apiBase}/auth/mobile-profile`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+
+        if (!res.ok) {
+          window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+          setToken(null);
+          setProfile(null);
+          return;
+        }
+
+        const data = (await res.json()) as MobileProfile;
+        setProfile(data);
+      } catch {
+        setLoginError(
+          `Cannot reach API server at ${apiBase}. Make sure your phone and PC are on the same Wi-Fi and \`npm run dev:api\` is running.`,
+        );
+      } finally {
+        setLoadingProfile(false);
       }
-
-      const data = (await res.json()) as MobileProfile;
-      setProfile(data);
-    } catch {
-      setLoginError(
-        'Cannot reach API server. Make sure `npm run dev:api` is running.',
-      );
-    } finally {
-      setLoadingProfile(false);
-    }
-  }, []);
+    },
+    [apiBase],
+  );
 
   useEffect(() => {
     if (token) {
@@ -144,7 +178,7 @@ export function App() {
     setLoginBusy(true);
 
     try {
-      const res = await fetch(`${API_BASE}/auth/login`, {
+      const res = await fetch(`${apiBase}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -171,7 +205,7 @@ export function App() {
       setPassword('');
     } catch {
       setLoginError(
-        'Cannot reach API server at /api. Start `npm run dev:api` first.',
+        `Cannot reach API server at ${apiBase}. Check Wi-Fi and tap "Server URL" below if your PC IP changed.`,
       );
     } finally {
       setLoginBusy(false);
@@ -209,7 +243,7 @@ export function App() {
     setApprovalStatus(null);
     try {
       const res = await fetch(
-        `${API_BASE}/auth/qr-challenge/${encodeURIComponent(challengeId)}/approve`,
+        `${apiBase}/auth/qr-challenge/${encodeURIComponent(challengeId)}/approve`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
@@ -238,7 +272,7 @@ export function App() {
     } catch {
       setApprovalStatus({
         kind: 'error',
-        text: 'Could not connect to API server.',
+        text: `Could not connect to API server at ${apiBase}.`,
       });
     } finally {
       setApproving(false);
@@ -365,6 +399,37 @@ export function App() {
             <strong>TestPaylo123!</strong> (or <strong>owner@paylo.ph</strong> /{' '}
             <strong>PayloOwner123!</strong>)
           </p>
+
+          <div className="border-t border-border pt-3">
+            <div className="flex items-center justify-between gap-2 text-xs text-muted">
+              <span className="truncate font-mono">API: {apiBase}</span>
+              <button
+                type="button"
+                onClick={() => setShowServerConfig((prev) => !prev)}
+                className="shrink-0 font-bold text-royal"
+              >
+                {showServerConfig ? 'Hide' : 'Server URL'}
+              </button>
+            </div>
+            {showServerConfig && (
+              <div className="mt-2.5 flex gap-2">
+                <input
+                  type="url"
+                  value={apiBaseDraft}
+                  onChange={(e) => setApiBaseDraft(e.target.value)}
+                  placeholder="http://192.168.20.83:3001/api"
+                  className="h-[42px] min-w-0 flex-1 rounded-input border border-border bg-bg px-3 font-mono text-xs text-ink focus:border-royal focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveApiBase}
+                  className="h-[42px] shrink-0 rounded-btn bg-navy px-3.5 text-xs font-bold text-white"
+                >
+                  Save
+                </button>
+              </div>
+            )}
+          </div>
         </form>
       </div>
     );
