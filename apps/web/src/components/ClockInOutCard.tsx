@@ -67,6 +67,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
   const [employeeCode, setEmployeeCode] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [copiedChallenge, setCopiedChallenge] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [qrDuration, setQrDuration] = useState<QrDurationSeconds>(60);
@@ -204,7 +205,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
               event: 'UPDATE',
               schema: 'public',
               table: 'qr_login_challenges',
-              filter: `challenge_id=eq.${qrChallenge.challengeId}`,
+              filter: `challengeId=eq.${qrChallenge.challengeId}`,
             },
             (payload) => {
               const nextStatus = (payload.new as { status?: string })?.status;
@@ -339,6 +340,34 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
             </p>
             <div className="mt-4">
               <QRCodeSVG value={qrChallenge.qrPayload} size={224} level="M" />
+            </div>
+
+            {/* Reference Code (Challenge ID) with 1-click Copy */}
+            <div className="mt-4 flex w-full items-center justify-between gap-2 rounded-input border border-border bg-bg px-3.5 py-2.5 text-left">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-muted">
+                  Reference code (
+                  {qrChallenge.source === 'supabase' ? 'Supabase' : 'Demo'})
+                </p>
+                <p className="truncate font-mono text-sm font-bold text-ink">
+                  {qrChallenge.challengeId}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(qrChallenge.challengeId)
+                    .then(() => {
+                      setCopiedChallenge(true);
+                      window.setTimeout(() => setCopiedChallenge(false), 1500);
+                    })
+                    .catch(() => undefined);
+                }}
+                className="shrink-0 rounded-[8px] border border-border bg-surface px-3 py-1.5 text-sm font-bold text-royal transition hover:bg-paid-bg"
+              >
+                {copiedChallenge ? 'Copied' : 'Copy'}
+              </button>
             </div>
 
             {/* Smooth QR Refresh Duration Progress Bar */}

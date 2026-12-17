@@ -11,7 +11,9 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
+    "prisma:push": "prisma db push",
     "prisma:migrate": "prisma migrate dev",
+    "prisma:seed": "npx ts-node prisma/seed.ts",
     "prisma:studio": "prisma studio"
   },
   "dependencies": {

@@ -26,9 +26,17 @@ export class QrChallengeService {
       },
     });
 
+    const qrPayload = JSON.stringify({
+      type: 'PAYROLL_WEB_LOGIN',
+      challengeId,
+      autoClockIn,
+      expiresAt: expiresAt.getTime(),
+    });
+
     await this.prisma.qrLoginChallenge.create({
       data: {
         challengeId,
+        qrPayload,
         autoClockIn,
         status: QrChallengeStatus.PENDING,
         expiresAt,
@@ -38,12 +46,7 @@ export class QrChallengeService {
     return {
       challengeId,
       autoClockIn,
-      qrPayload: JSON.stringify({
-        type: 'PAYROLL_WEB_LOGIN',
-        challengeId,
-        autoClockIn,
-        expiresAt: expiresAt.getTime(),
-      }),
+      qrPayload,
       expiresAt: expiresAt.toISOString(),
       ttlSeconds: Math.floor(ttlMs / 1000),
     };

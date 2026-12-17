@@ -112,6 +112,16 @@ export class AuthController {
     return this.authService.getMe(this.requireUser(req).id);
   }
 
+  /**
+   * Mobile Companion App fetches the signed-in account's unique per-account TOTP secret
+   * so its 6-digit refreshing OTP always matches what the website verifies.
+   */
+  @Get('mobile-profile')
+  @UseGuards(JwtAuthGuard)
+  getMobileProfile(@Req() req: AuthenticatedRequest) {
+    return this.authService.getMobileProfile(this.requireUser(req).id);
+  }
+
   @Post('totp/enroll')
   @UseGuards(JwtAuthGuard)
   enrollTotp(@Req() req: AuthenticatedRequest) {

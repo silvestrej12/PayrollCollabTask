@@ -5,6 +5,7 @@ import { QrChallengeService } from './qr-challenge.service';
 
 interface MockRow {
   challengeId: string;
+  qrPayload: string;
   autoClockIn: boolean;
   status: QrChallengeStatus;
   approvedById: string | null;

@@ -13,6 +13,8 @@
     "test": "npm run test --workspace=@payroll/api",
     "typecheck": "npm run typecheck --workspaces",
     "prisma:generate": "npm run prisma:generate --workspace=@payroll/api",
-    "prisma:migrate": "npm run prisma:migrate --workspace=@payroll/api"
+    "prisma:push": "npm run prisma:push --workspace=@payroll/api",
+    "prisma:migrate": "npm run prisma:migrate --workspace=@payroll/api",
+    "prisma:seed": "npm run prisma:seed --workspace=@payroll/api"
   }
 }

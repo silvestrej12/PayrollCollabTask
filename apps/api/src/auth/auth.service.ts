@@ -544,6 +544,53 @@ export class AuthService {
     };
   }
 
+  /**
+   * Returns the authenticated staff member's mobile companion profile,
+   * including their unique per-account TOTP secret stored in Supabase.
+   * Auto-provisions a unique secret if the account does not have one yet.
+   */
+  async getMobileProfile(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        role: true,
+        homeBranch: { select: { id: true, code: true, name: true } },
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+          },
+        },
+      },
+    });
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Account is inactive or not found.');
+    }
+
+    let totpSecret = user.totpSecret;
+    if (!totpSecret || !user.totpEnabled) {
+      totpSecret = totpSecret ?? generateTotpSecret();
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { totpSecret, totpEnabled: true },
+      });
+    }
+
+    return {
+      id: user.id,
+      email: user.email,
+      role: user.role.code,
+      homeBranch: user.homeBranch,
+      employee: user.employee,
+      totpSecret,
+      periodSeconds: 30,
+      digits: 6,
+    };
+  }
+
   async setClockPin(userId: string, dto: SetClockPinDto) {
     if (!isValidClockPin(dto.pin)) {
       throw new BadRequestException('Clock-in PIN must be 4 to 6 digits.');

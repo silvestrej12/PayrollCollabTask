@@ -198,6 +198,7 @@ model User {
 model QrLoginChallenge {
   id              String            @id @default(uuid())
   challengeId     String            @unique
+  qrPayload       String            @default("")
   autoClockIn     Boolean           @default(true)
   status          QrChallengeStatus @default(PENDING)
   approvedById    String?
