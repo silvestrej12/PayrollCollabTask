@@ -106,4 +106,23 @@ describe('QrChallengeService (Supabase PostgreSQL via Prisma)', () => {
       service.approve(created.challengeId, 'user-1', {}, now + 60_001),
     ).rejects.toThrow(/expired/i);
   });
+
+  it('accepts PAYLO:-prefixed challenge IDs when approving and polling', async () => {
+    const service = new QrChallengeService(createMockPrisma());
+    const now = 1_765_764_000_000;
+
+    const created = await service.create(true, 60_000, now);
+    await service.approve(
+      `PAYLO:${created.challengeId}`,
+      'user-1',
+      { accessToken: 'jwt-token', user: { id: 'user-1' } },
+      now + 5_000,
+    );
+
+    const approved = await service.poll(
+      `PAYLO:${created.challengeId}`,
+      now + 6_000,
+    );
+    expect(approved.status).toBe('APPROVED');
+  });
 });

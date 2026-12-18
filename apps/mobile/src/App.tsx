@@ -6,7 +6,7 @@ import {
   getSecondsRemainingInWindow,
 } from './lib/totp';
 
-type MobileTab = 'authenticator' | 'attendance' | 'payslips';
+type MobileTab = 'authenticator' | 'attendance' | 'payslips' | 'account';
 
 interface MobileProfile {
   id: string;
@@ -93,6 +93,7 @@ export function App() {
 
   // Authenticated mobile app state
   const [activeTab, setActiveTab] = useState<MobileTab>('authenticator');
+  const [qrScanPageOpen, setQrScanPageOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [pinCode, setPinCode] = useState('------');
   const [secondsLeft, setSecondsLeft] = useState(() =>
@@ -443,6 +444,101 @@ export function App() {
   const empCode = profile.employee?.employeeCode ?? 'STAFF';
   const branchName = profile.homeBranch?.name ?? 'Main branch';
 
+  // Dedicated Full-Screen QR Scanning Page opened by the bottom-center circle button
+  if (qrScanPageOpen) {
+    return (
+      <div className="mx-auto flex h-[100dvh] max-w-md flex-col bg-bg text-ink">
+        <header className="border-b border-border bg-navy px-5 pb-3.5 pt-[max(1rem,env(safe-area-inset-top))]">
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setQrScanPageOpen(false)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 text-sm font-bold text-white transition active:scale-95"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4"
+              >
+                <path d="M15 18l-6-6 6-6" />
+              </svg>
+              Back
+            </button>
+
+            <h1 className="text-base font-extrabold text-white">
+              Scan Website QR
+            </h1>
+
+            <span className="w-[72px] text-right text-xs font-semibold text-white/75">
+              {empCode}
+            </span>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-y-auto px-5 py-5">
+          <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
+            <h2 className="text-lg font-bold text-ink">
+              Point camera at website QR
+            </h2>
+            <p className="mt-1 text-sm leading-6 text-muted">
+              Scan the QR code on the Paylo website, upload a screenshot, or
+              paste the reference code below to sign in and clock in.
+            </p>
+
+            <div className="mt-4 space-y-3">
+              <QrScannerPanel
+                autoStart
+                disabled={approving}
+                onDecoded={handleDecodedQr}
+                onError={(text) => setApprovalStatus({ kind: 'error', text })}
+              />
+
+              <input
+                type="text"
+                autoCapitalize="none"
+                autoCorrect="off"
+                enterKeyHint="send"
+                value={challengeInput}
+                onChange={(e) => setChallengeInput(e.target.value)}
+                placeholder="Or paste Reference code from web QR"
+                className="h-[48px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
+              />
+
+              <button
+                type="button"
+                disabled={approving}
+                onClick={() => void handleApproveWebsiteQr()}
+                className="h-[48px] w-full rounded-btn bg-violet px-4 text-base font-extrabold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
+              >
+                {approving
+                  ? 'Matching with Supabase...'
+                  : 'Approve sign-in & clock in'}
+              </button>
+            </div>
+
+            {approvalStatus && (
+              <p
+                role={approvalStatus.kind === 'error' ? 'alert' : 'status'}
+                className={`mt-3 rounded-input px-3.5 py-2.5 text-sm font-semibold ${
+                  approvalStatus.kind === 'error'
+                    ? 'bg-error-bg text-error-fg'
+                    : 'bg-paid-bg text-paid-fg'
+                }`}
+              >
+                {approvalStatus.text}
+              </p>
+            )}
+          </section>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex h-[100dvh] max-w-md flex-col bg-bg text-ink">
       {/* Header with Navy structure & safe-area-inset-top */}
@@ -517,61 +613,25 @@ export function App() {
               </p>
             </section>
 
-            {/* Approve Website QR Challenge (Upload QR Image or Paste Reference Code) */}
+            {/* Quick Card pointing to the dedicated QR Scanner page */}
             <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
               <h2 className="text-lg font-bold text-ink">
-                Match website QR or reference code
+                Sign in on website with QR
               </h2>
               <p className="mt-1 text-sm leading-6 text-muted">
-                Upload a screenshot of the website QR code, or paste the
-                reference code displayed beneath it to approve sign-in via
-                Supabase.
+                Tap the circle QR button at the bottom center anytime to open
+                the full-screen scanner and approve website login.
               </p>
-
-              <div className="mt-4 space-y-3">
-                <QrScannerPanel
-                  disabled={approving}
-                  onDecoded={handleDecodedQr}
-                  onError={(text) =>
-                    setApprovalStatus({ kind: 'error', text })
-                  }
-                />
-
-                <input
-                  type="text"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  enterKeyHint="send"
-                  value={challengeInput}
-                  onChange={(e) => setChallengeInput(e.target.value)}
-                  placeholder="Or paste Reference code from web QR"
-                  className="h-[48px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
-                />
-
-                <button
-                  type="button"
-                  disabled={approving}
-                  onClick={() => void handleApproveWebsiteQr()}
-                  className="h-[48px] w-full rounded-btn bg-violet px-4 text-base font-extrabold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
-                >
-                  {approving
-                    ? 'Matching with Supabase...'
-                    : 'Approve sign-in & clock in'}
-                </button>
-              </div>
-
-              {approvalStatus && (
-                <p
-                  role={approvalStatus.kind === 'error' ? 'alert' : 'status'}
-                  className={`mt-3 rounded-input px-3.5 py-2.5 text-sm font-semibold ${
-                    approvalStatus.kind === 'error'
-                      ? 'bg-error-bg text-error-fg'
-                      : 'bg-paid-bg text-paid-fg'
-                  }`}
-                >
-                  {approvalStatus.text}
-                </p>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setApprovalStatus(null);
+                  setQrScanPageOpen(true);
+                }}
+                className="mt-4 h-[48px] w-full rounded-btn bg-navy px-4 text-base font-bold text-white transition active:scale-[0.98]"
+              >
+                Open QR scanner
+              </button>
             </section>
           </div>
         )}
@@ -627,18 +687,64 @@ export function App() {
             </section>
           </div>
         )}
+        {activeTab === 'account' && (
+          <div className="space-y-4">
+            <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
+              <h2 className="text-lg font-bold text-ink">Paired account</h2>
+              <p className="mt-1 text-sm text-muted">
+                <strong>{profile.email}</strong> &bull; {profile.role}
+              </p>
+              <p className="mt-1 text-sm text-muted">
+                {empCode} &bull; {branchName}
+              </p>
+
+              <div className="mt-4 border-t border-border pt-4">
+                <label
+                  htmlFor="account-api-url"
+                  className="block text-xs font-bold text-muted"
+                >
+                  API Server URL
+                </label>
+                <div className="mt-1.5 flex gap-2">
+                  <input
+                    id="account-api-url"
+                    type="url"
+                    value={apiBaseDraft}
+                    onChange={(e) => setApiBaseDraft(e.target.value)}
+                    placeholder="http://192.168.20.83:3001/api"
+                    className="h-[42px] min-w-0 flex-1 rounded-input border border-border bg-bg px-3 font-mono text-xs text-ink focus:border-royal focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveApiBase}
+                    className="h-[42px] shrink-0 rounded-btn bg-navy px-3.5 text-xs font-bold text-white"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleMobileSignOut}
+                className="mt-5 h-[48px] w-full rounded-btn bg-error-bg px-4 text-sm font-bold text-error-fg transition active:scale-[0.98]"
+              >
+                Switch / Sign out
+              </button>
+            </section>
+          </div>
+        )}
       </main>
 
-      {/* Bottom Tab Bar with safe-area-inset-bottom */}
+      {/* Bottom Tab Bar with Raised Center Circle QR Scan Button */}
       <nav
         aria-label="Mobile navigation"
-        className="grid grid-cols-3 border-t border-border bg-surface pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5"
+        className="relative grid grid-cols-5 items-center border-t border-border bg-surface pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5"
       >
         {(
           [
-            ['authenticator', 'OTP & QR'],
+            ['authenticator', 'OTP'],
             ['attendance', 'Shift'],
-            ['payslips', 'Payslips'],
           ] as const
         ).map(([tab, label]) => {
           const isActive = activeTab === tab;
@@ -647,7 +753,68 @@ export function App() {
               key={tab}
               type="button"
               onClick={() => setActiveTab(tab)}
-              className={`flex min-h-[46px] flex-col items-center justify-center text-sm font-semibold transition active:scale-95 ${
+              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-semibold transition active:scale-95 ${
+                isActive ? 'text-violet' : 'text-muted'
+              }`}
+            >
+              <span>{label}</span>
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="mt-1 h-1 w-5 rounded-full bg-violet"
+                />
+              )}
+            </button>
+          );
+        })}
+
+        {/* Center Circle QR Scan Button */}
+        <div className="flex flex-col items-center justify-center">
+          <button
+            type="button"
+            aria-label="Scan QR code"
+            onClick={() => {
+              setApprovalStatus(null);
+              setQrScanPageOpen(true);
+            }}
+            className="-mt-7 flex h-14 w-14 items-center justify-center rounded-full bg-violet text-violet-ink shadow-paylo ring-4 ring-bg transition active:scale-95"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-7 w-7"
+            >
+              <path d="M4 7V5a1 1 0 0 1 1-1h2" />
+              <path d="M17 4h2a1 1 0 0 1 1 1v2" />
+              <path d="M20 17v2a1 1 0 0 1-1 1h-2" />
+              <path d="M7 20H5a1 1 0 0 1-1-1v-2" />
+              <rect x="7" y="7" width="3.5" height="3.5" rx="0.5" />
+              <rect x="13.5" y="7" width="3.5" height="3.5" rx="0.5" />
+              <rect x="7" y="13.5" width="3.5" height="3.5" rx="0.5" />
+              <path d="M13.5 13.5h3.5v3.5h-3.5z" />
+            </svg>
+          </button>
+          <span className="mt-0.5 text-[11px] font-bold text-violet">Scan</span>
+        </div>
+
+        {(
+          [
+            ['payslips', 'Payslips'],
+            ['account', 'Account'],
+          ] as const
+        ).map(([tab, label]) => {
+          const isActive = activeTab === tab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-semibold transition active:scale-95 ${
                 isActive ? 'text-violet' : 'text-muted'
               }`}
             >

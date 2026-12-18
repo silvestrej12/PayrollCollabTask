@@ -5,6 +5,7 @@ interface QrScannerPanelProps {
   onDecoded: (rawPayload: string) => void;
   onError: (message: string) => void;
   disabled?: boolean;
+  autoStart?: boolean;
 }
 
 interface NativeBarcodeDetector {
@@ -58,6 +59,7 @@ export function QrScannerPanel({
   onDecoded,
   onError,
   disabled = false,
+  autoStart = false,
 }: QrScannerPanelProps) {
   const [cameraOpen, setCameraOpen] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -66,6 +68,7 @@ export function QrScannerPanel({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
+  const autoStartedRef = useRef(false);
   const onDecodedRef = useRef(onDecoded);
   const onErrorRef = useRef(onError);
 
@@ -193,9 +196,9 @@ export function QrScannerPanel({
     };
   }, [cameraOpen, stopCamera]);
 
-  const startCamera = async () => {
+  const startCamera = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
-      onError(
+      onErrorRef.current(
         'Camera access requires HTTPS (or localhost). Use Upload QR image or paste the Reference code below.',
       );
       return;
@@ -233,11 +236,18 @@ export function QrScannerPanel({
         errName || errMsg
           ? ` (${[errName, errMsg].filter(Boolean).join(': ')})`
           : '';
-      onError(
+      onErrorRef.current(
         `Camera could not be opened${detail}. Allow Camera permission in Android App Settings, or upload a QR image instead.`,
       );
     }
-  };
+  }, [stopCamera]);
+
+  useEffect(() => {
+    if (autoStart && !autoStartedRef.current) {
+      autoStartedRef.current = true;
+      void startCamera();
+    }
+  }, [autoStart, startCamera]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
