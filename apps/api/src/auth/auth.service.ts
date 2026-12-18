@@ -4,7 +4,6 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { AttendanceEventType } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -44,14 +43,10 @@ export class AuthService {
   }
 
   /**
-   * Sign-In (= Clock-In by default when autoClockIn !== false).
-   * Supports:
-   * 1. Mobile Authenticator QR scan (`qrPayload`) — fast shift sign-in + auto clock-in.
-   * 2. Email + Password (+ refreshing 6-digit `totpCode` when TOTP is enabled).
+   * Sign-In (authentication only — decoupled from attendance).
+   * Time in and time out happen exclusively through validated attendance QR scans.
    */
-  async login(dto: LoginDto, meta?: { ip?: string; userAgent?: string }) {
-    const autoClockIn = dto.autoClockIn ?? true;
-
+  async login(dto: LoginDto, _meta?: { ip?: string; userAgent?: string }) {
     let parsedQr: ReturnType<typeof parseMobileQrPayload> | null = null;
     if (dto.qrPayload) {
       try {
@@ -127,13 +122,8 @@ export class AuthService {
         throw new UnauthorizedException('Invalid email or password.');
       }
 
-      // If mobile authenticator is enabled and staff is signing in to clock in, verify the 6-digit refreshing code
-      if (autoClockIn && user.totpEnabled && user.totpSecret) {
-        if (!providedTotp) {
-          throw new UnauthorizedException(
-            'Enter the 6-digit refreshing code from your mobile authenticator app to sign in and clock in.',
-          );
-        }
+      // Verify optional 6-digit TOTP code when provided
+      if (providedTotp && user.totpEnabled && user.totpSecret) {
         const matchedStep = verifyTotpCode(user.totpSecret, providedTotp, {
           lastUsedStep: user.lastTotpStep,
         });
@@ -149,28 +139,6 @@ export class AuthService {
       }
     }
 
-    // Automatically record CLOCK_IN when autoClockIn is enabled and staff isn't already clocked in
-    let clockInEvent = null;
-    if (autoClockIn && user.employee) {
-      const lastEvent = await this.prisma.attendanceEvent.findFirst({
-        where: { employeeId: user.employee.id },
-        orderBy: { occurredAt: 'desc' },
-      });
-
-      if (lastEvent?.eventType !== AttendanceEventType.CLOCK_IN) {
-        clockInEvent = await this.prisma.attendanceEvent.create({
-          data: {
-            employeeId: user.employee.id,
-            eventType: AttendanceEventType.CLOCK_IN,
-            occurredAt: new Date(),
-            sourceIp: meta?.ip,
-            userAgent: meta?.userAgent,
-            notes: parsedQr ? 'AUTO_SIGN_IN_QR' : 'AUTO_SIGN_IN',
-          },
-        });
-      }
-    }
-
     const accessToken = signJwt(
       {
         sub: user.id,
@@ -182,11 +150,18 @@ export class AuthService {
       this.getJwtSecret(),
     );
 
+    const openRecord = user.employee
+      ? await this.findOpenAttendanceRecord(user.employee.id)
+      : null;
+
     return {
       accessToken,
       attendance: {
-        autoClockInApplied: Boolean(clockInEvent),
-        clockInEvent,
+        autoClockInApplied: false,
+        clockInEvent: null,
+        isTimedIn: Boolean(openRecord),
+        activeRecordId: openRecord?.id ?? null,
+        timeIn: openRecord?.timeIn?.toISOString() ?? null,
         timezone: 'Asia/Manila',
       },
       user: {
@@ -202,11 +177,10 @@ export class AuthService {
   }
 
   /**
-   * Passwordless Web Sign-In (= Auto Clock-In) using ONLY Employee Code + 6-digit Refreshing TOTP PIN.
-   * No email or password required on the website; PIN is verified in < 0.1ms via TOTP math.
+   * Passwordless Web Sign-In using Employee Code + 6-digit Refreshing TOTP PIN.
+   * Decoupled from attendance: does NOT create or modify attendance records.
    */
-  async pinLogin(dto: PinLoginDto, meta?: { ip?: string; userAgent?: string }) {
-    const autoClockIn = dto.autoClockIn ?? true;
+  async pinLogin(dto: PinLoginDto, _meta?: { ip?: string; userAgent?: string }) {
     const employee = await this.prisma.employee.findUnique({
       where: { employeeCode: dto.employeeCode.trim() },
       include: {
@@ -241,7 +215,7 @@ export class AuthService {
       data: { lastTotpStep: matchedStep },
     });
 
-    return this.issueSessionAndOptionalClockIn(
+    return this.issueSession(
       user.id,
       user.email,
       user.role.code,
@@ -252,30 +226,28 @@ export class AuthService {
         firstName: employee.firstName,
         lastName: employee.lastName,
       },
-      autoClockIn,
-      'AUTO_SIGN_IN_REFRESHING_PIN',
-      meta,
     );
   }
 
   /**
-   * Website generates a short-lived random QR challenge persisted in Supabase PostgreSQL.
+   * Website generates a short-lived random QR login challenge persisted in Supabase PostgreSQL.
+   * Login QR is strictly for authentication; attendance requires a dedicated attendance QR scan.
    */
   createQrChallenge(dto: CreateQrChallengeDto) {
     const ttlMs = (dto.ttlSeconds ?? 60) * 1000;
-    return this.qrChallengeService.create(dto.autoClockIn ?? true, ttlMs);
+    return this.qrChallengeService.create(false, ttlMs);
   }
 
   /**
-   * Signed-in mobile app scans the Website QR and approves the challenge,
-   * automatically clocking the staff member in if autoClockIn is enabled.
+   * Signed-in mobile app scans the Website Login QR and approves authentication only.
+   * Does NOT create or modify attendance records.
    */
   async approveQrChallenge(
     mobileUserId: string,
     challengeId: string,
-    meta?: { ip?: string; userAgent?: string },
+    _meta?: { ip?: string; userAgent?: string },
   ) {
-    const pending = await this.qrChallengeService.getPending(challengeId);
+    await this.qrChallengeService.getPending(challengeId);
 
     const user = await this.prisma.user.findUnique({
       where: { id: mobileUserId },
@@ -296,15 +268,12 @@ export class AuthService {
       throw new UnauthorizedException('Account is inactive or not found.');
     }
 
-    const sessionPayload = await this.issueSessionAndOptionalClockIn(
+    const sessionPayload = await this.issueSession(
       user.id,
       user.email,
       user.role.code,
       user.homeBranchId,
       user.employee,
-      pending.autoClockIn,
-      'AUTO_SIGN_IN_WEB_QR',
-      meta,
     );
 
     await this.qrChallengeService.approve(
@@ -327,7 +296,19 @@ export class AuthService {
     return this.qrChallengeService.poll(challengeId);
   }
 
-  private async issueSessionAndOptionalClockIn(
+  private async findOpenAttendanceRecord(employeeId: string) {
+    return this.prisma.attendanceRecord.findFirst({
+      where: {
+        employeeId,
+        timeIn: { not: null },
+        timeOut: null,
+      },
+      orderBy: { workDate: 'desc' },
+      select: { id: true, workDate: true, timeIn: true },
+    });
+  }
+
+  private async issueSession(
     userId: string,
     email: string,
     roleCode: string,
@@ -338,31 +319,7 @@ export class AuthService {
       firstName: string;
       lastName: string;
     } | null,
-    autoClockIn: boolean,
-    clockInNote: string,
-    meta?: { ip?: string; userAgent?: string },
   ) {
-    let clockInEvent = null;
-    if (autoClockIn && employee) {
-      const lastEvent = await this.prisma.attendanceEvent.findFirst({
-        where: { employeeId: employee.id },
-        orderBy: { occurredAt: 'desc' },
-      });
-
-      if (lastEvent?.eventType !== AttendanceEventType.CLOCK_IN) {
-        clockInEvent = await this.prisma.attendanceEvent.create({
-          data: {
-            employeeId: employee.id,
-            eventType: AttendanceEventType.CLOCK_IN,
-            occurredAt: new Date(),
-            sourceIp: meta?.ip,
-            userAgent: meta?.userAgent,
-            notes: clockInNote,
-          },
-        });
-      }
-    }
-
     const accessToken = signJwt(
       {
         sub: userId,
@@ -374,11 +331,18 @@ export class AuthService {
       this.getJwtSecret(),
     );
 
+    const openRecord = employee
+      ? await this.findOpenAttendanceRecord(employee.id)
+      : null;
+
     return {
       accessToken,
       attendance: {
-        autoClockInApplied: Boolean(clockInEvent),
-        clockInEvent,
+        autoClockInApplied: false,
+        clockInEvent: null,
+        isTimedIn: Boolean(openRecord),
+        activeRecordId: openRecord?.id ?? null,
+        timeIn: openRecord?.timeIn?.toISOString() ?? null,
         timezone: 'Asia/Manila',
       },
       user: {
@@ -392,51 +356,42 @@ export class AuthService {
   }
 
   /**
-   * Log-Out (= Automatic Clock-Out).
-   * Records a server-timestamped CLOCK_OUT event if the staff member is currently clocked in.
+   * Log-Out (decoupled from attendance).
+   * NEVER creates or modifies any attendance event or attendance record.
+   * Reports whether the staff member is still timed in so the UI can display
+   * a confirmation prompt ("You haven't timed out. Time out now?") if desired.
    */
-  async logout(userId: string, meta?: { ip?: string; userAgent?: string }) {
+  async logout(userId: string, _meta?: { ip?: string; userAgent?: string }) {
     const employee = await this.prisma.employee.findUnique({
       where: { userId },
       select: { id: true, employeeCode: true },
     });
 
-    let clockOutEvent = null;
-    if (employee) {
-      const lastEvent = await this.prisma.attendanceEvent.findFirst({
-        where: { employeeId: employee.id },
-        orderBy: { occurredAt: 'desc' },
-      });
+    const openRecord = employee
+      ? await this.findOpenAttendanceRecord(employee.id)
+      : null;
 
-      if (lastEvent?.eventType === AttendanceEventType.CLOCK_IN) {
-        clockOutEvent = await this.prisma.attendanceEvent.create({
-          data: {
-            employeeId: employee.id,
-            eventType: AttendanceEventType.CLOCK_OUT,
-            occurredAt: new Date(),
-            sourceIp: meta?.ip,
-            userAgent: meta?.userAgent,
-            notes: 'AUTO_LOGOUT_CLOCK_OUT',
-          },
-        });
-
-        await this.auditService.log({
-          userId,
-          action: 'USER_LOGOUT_AUTO_CLOCK_OUT',
-          entityType: 'AttendanceEvent',
-          entityId: clockOutEvent.id,
-          newValue: {
-            eventType: AttendanceEventType.CLOCK_OUT,
-            occurredAt: clockOutEvent.occurredAt.toISOString(),
-          },
-        });
-      }
-    }
+    await this.auditService.log({
+      userId,
+      action: 'USER_LOGOUT',
+      entityType: 'User',
+      entityId: userId,
+      newValue: {
+        stillTimedIn: Boolean(openRecord),
+        activeRecordId: openRecord?.id ?? null,
+      },
+    });
 
     return {
       loggedOut: true,
-      autoClockOutApplied: Boolean(clockOutEvent),
-      clockOutEvent,
+      autoClockOutApplied: false,
+      clockOutEvent: null,
+      stillTimedIn: Boolean(openRecord),
+      activeRecordId: openRecord?.id ?? null,
+      timeIn: openRecord?.timeIn?.toISOString() ?? null,
+      promptMessage: openRecord
+        ? "You haven't timed out. Time out now?"
+        : null,
       timezone: 'Asia/Manila',
     };
   }

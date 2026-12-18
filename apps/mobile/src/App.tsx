@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AttendanceCalendar } from './components/AttendanceCalendar';
 import {
   decodeQrFromImageFile,
   QrScannerPanel,
@@ -30,6 +31,15 @@ const DEFAULT_API_BASE = (
 ).replace(/\/+$/, '');
 const TOKEN_STORAGE_KEY = 'payroll_mobile_token';
 const API_BASE_STORAGE_KEY = 'payroll_mobile_api_base';
+const DEVICE_ID_STORAGE_KEY = 'payroll_mobile_device_id';
+
+function getOrCreateDeviceId(): string {
+  const existing = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+  if (existing) return existing;
+  const created = `dev-${crypto.randomUUID()}`;
+  window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+  return created;
+}
 
 function normalizeApiBase(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
@@ -264,6 +274,7 @@ export function App() {
           text: `Matched & approved web sign-in (${challengeId.slice(0, 12)}…). Your web screen will sign in automatically.`,
         });
         setChallengeInput('');
+        setQrScanPageOpen(false);
         return;
       }
 
@@ -299,12 +310,92 @@ export function App() {
     await approveChallengeById(challengeId);
   };
 
+  const submitAttendanceQrScan = async (qrPayload: string) => {
+    if (!token) {
+      setApprovalStatus({
+        kind: 'error',
+        text: 'Sign in to your mobile account first.',
+      });
+      return;
+    }
+
+    setApproving(true);
+    setApprovalStatus(null);
+    try {
+      const res = await fetch(`${apiBase}/attendance/qr-scan`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          qrPayload,
+          deviceId: getOrCreateDeviceId(),
+        }),
+      });
+
+      const body = (await res.json().catch(() => null)) as {
+        ignored?: boolean;
+        reason?: string;
+        cooldownMinutes?: number;
+        action?: 'CLOCK_IN' | 'CLOCK_OUT';
+        evaluation?: { isEarlyOut?: boolean };
+        message?: string | string[];
+      } | null;
+
+      if (res.ok && body) {
+        if (body.ignored) {
+          setApprovalStatus({
+            kind: 'ok',
+            text: `Duplicate scan ignored (within ${body.cooldownMinutes ?? 3}-minute cooldown).`,
+          });
+        } else if (body.action === 'CLOCK_IN') {
+          setApprovalStatus({
+            kind: 'ok',
+            text: 'Time In recorded via QR scan.',
+          });
+        } else {
+          setApprovalStatus({
+            kind: 'ok',
+            text: body.evaluation?.isEarlyOut
+              ? 'Time Out recorded (flagged as early out — pending supervisor review).'
+              : 'Time Out recorded via QR scan.',
+          });
+        }
+        setChallengeInput('');
+        setQrScanPageOpen(false);
+        return;
+      }
+
+      const msg = Array.isArray(body?.message)
+        ? body.message.join(', ')
+        : body?.message;
+      setApprovalStatus({
+        kind: 'error',
+        text: msg ?? 'Attendance QR code is invalid, expired, or already used.',
+      });
+    } catch {
+      setApprovalStatus({
+        kind: 'error',
+        text: `Could not connect to API server at ${apiBase}.`,
+      });
+    } finally {
+      setApproving(false);
+    }
+  };
+
   const handleDecodedQr = (rawPayload: string) => {
-    const challengeId = extractChallengeId(rawPayload);
+    const trimmed = rawPayload.trim();
+    if (trimmed.toUpperCase().startsWith('PAYLO-ATT:')) {
+      void submitAttendanceQrScan(trimmed);
+      return;
+    }
+
+    const challengeId = extractChallengeId(trimmed);
     if (!challengeId) {
       setApprovalStatus({
         kind: 'error',
-        text: 'Scanned QR is not a valid Paylo login code.',
+        text: 'Scanned QR is not a valid Paylo code.',
       });
       return;
     }
@@ -558,7 +649,7 @@ export function App() {
               <p className="mt-3 text-sm leading-6 text-white/80">
                 Matches your account&apos;s Supabase OTP secret. Enter{' '}
                 <strong>{empCode}</strong> and this 6-digit code on the website
-                to sign in and clock in.
+                to sign in. Use the Scan button for QR Time In / Time Out.
               </p>
             </section>
 
@@ -604,7 +695,7 @@ export function App() {
                 >
                   {approving
                     ? 'Matching with Supabase...'
-                    : 'Approve sign-in & clock in'}
+                    : 'Approve web sign-in'}
                 </button>
               </div>
 
@@ -625,19 +716,25 @@ export function App() {
         )}
 
         {activeTab === 'attendance' && (
-          <section className="rounded-card border border-border bg-navy p-[22px] text-white shadow-paylo">
-            <p className="text-sm font-semibold text-white/80">
-              Philippine Standard Time (Asia/Manila)
-            </p>
-            <p className="mt-2 text-[34px] font-extrabold leading-[42px] tabular-nums text-white">
-              {manilaTimeFormatter.format(now)}
-            </p>
-            <p className="mt-2 text-sm leading-6 text-white/80">
-              Signed in as <strong>{profile.email}</strong> ({profile.role}).
-              Your shift starts when you sign in on the website and ends
-              automatically when you log out.
-            </p>
-          </section>
+          <div className="space-y-4">
+            <section className="rounded-card border border-border bg-navy px-5 py-4 text-white shadow-paylo">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-white/75">
+                    Philippine Standard Time (Asia/Manila)
+                  </p>
+                  <p className="mt-0.5 text-2xl font-extrabold tabular-nums text-white">
+                    {manilaTimeFormatter.format(now)}
+                  </p>
+                </div>
+                <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-violet">
+                  {empCode}
+                </span>
+              </div>
+            </section>
+
+            <AttendanceCalendar apiBase={apiBase} token={token} />
+          </div>
         )}
 
         {activeTab === 'payslips' && (

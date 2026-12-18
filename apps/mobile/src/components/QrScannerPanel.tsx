@@ -89,6 +89,9 @@ export async function decodeQrFromImageFile(file: File): Promise<string | null> 
   }
 }
 
+const BLANK_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
 export function QrScannerPanel({
   onClose,
   onDecoded,
@@ -304,14 +307,17 @@ export function QrScannerPanel({
 
   return (
     <div className="fixed inset-0 z-50 mx-auto flex h-[100dvh] max-w-md flex-col overflow-hidden bg-black text-white">
-      {/* Full-Screen Live Camera Feed */}
-      <video
-        ref={videoRef}
-        autoPlay
-        playsInline
-        muted
-        className="absolute inset-0 h-full w-full object-cover"
-      />
+      {/* Full-Screen Live Camera Feed (hidden when stopped so Android WebView never shows its default Play icon) */}
+      {cameraReady && (
+        <video
+          ref={videoRef}
+          autoPlay
+          playsInline
+          muted
+          poster={BLANK_POSTER}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
       <canvas ref={canvasRef} className="hidden" />
 
       {/* Center Box Scanner Overlay with Dark Scrim */}
@@ -326,7 +332,7 @@ export function QrScannerPanel({
           <span className="absolute -bottom-1 -right-1 h-7 w-7 rounded-br-2xl border-b-4 border-r-4 border-white" />
         </div>
         <p className="mt-5 rounded-full bg-black/55 px-4 py-1.5 text-center text-sm font-semibold text-white backdrop-blur-sm">
-          {scanHint}
+          {approving ? 'Approving sign-in...' : scanHint}
         </p>
       </div>
 
@@ -360,7 +366,7 @@ export function QrScannerPanel({
           Scan QR Code
         </h1>
 
-        {!cameraReady ? (
+        {!cameraReady && !approving ? (
           <button
             type="button"
             onClick={() => void startCamera()}

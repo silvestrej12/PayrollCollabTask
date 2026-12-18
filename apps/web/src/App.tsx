@@ -122,6 +122,7 @@ export function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [payrollSubmitted, setPayrollSubmitted] = useState(false);
   const [logs, setLogs] = useState<AttendanceLogItem[]>([]);
+  const [showLogoutPrompt, setShowLogoutPrompt] = useState(false);
 
   const handleSignedIn = (
     nextSession: SignedInSession,
@@ -136,7 +137,7 @@ export function App() {
     }
   };
 
-  const handleLogOut = async () => {
+  const performLogoutOnly = async () => {
     if (session?.accessToken) {
       await fetch(`${API_BASE}/auth/logout`, {
         method: 'POST',
@@ -144,18 +145,16 @@ export function App() {
       }).catch(() => undefined);
     }
 
-    if (session?.isClockedIn) {
-      setLogs((prev) => [
-        {
-          id: crypto.randomUUID(),
-          eventType: 'CLOCK_OUT',
-          occurredAt: new Date().toISOString(),
-        },
-        ...prev.slice(0, 9),
-      ]);
-    }
-
+    setShowLogoutPrompt(false);
     setSession(null);
+  };
+
+  const handleLogOutClick = () => {
+    if (session?.isClockedIn) {
+      setShowLogoutPrompt(true);
+      return;
+    }
+    void performLogoutOnly();
   };
 
   const filteredPayslips = useMemo(() => {
@@ -292,10 +291,10 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => void handleLogOut()}
+              onClick={handleLogOutClick}
               className="h-11 rounded-btn bg-navy px-5 text-base font-bold text-white transition hover:brightness-110"
             >
-              {session.isClockedIn ? 'Log out & clock out' : 'Log out'}
+              Log out
             </button>
           </div>
         </header>
@@ -334,6 +333,7 @@ export function App() {
             <TimePage
               activeRole={activeRole}
               currentEmployeeCode={session.employeeCode}
+              accessToken={session.accessToken}
               logs={logs}
             />
           ) : activeNav === 'reports' ? (
@@ -696,6 +696,54 @@ export function App() {
           );
         })}
       </nav>
+      {/* Logout Reminder Modal: Never auto-times out on logout */}
+      {showLogoutPrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logout-prompt-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-md rounded-card border border-border bg-surface p-6 shadow-2xl">
+            <h2
+              id="logout-prompt-title"
+              className="text-xl font-extrabold text-ink"
+            >
+              You haven&apos;t timed out. Time out now?
+            </h2>
+            <p className="mt-2 text-base text-muted">
+              Logging out will not automatically time you out. To finish your
+              shift, scan the rotating Attendance QR code on the Time page.
+            </p>
+            <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                onClick={() => setShowLogoutPrompt(false)}
+                className="h-11 rounded-btn border border-border bg-bg px-4 text-sm font-bold text-ink hover:bg-surface"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void performLogoutOnly()}
+                className="h-11 rounded-btn border border-border bg-surface px-4 text-sm font-bold text-muted hover:text-ink"
+              >
+                Log out only
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowLogoutPrompt(false);
+                  setActiveNav('time');
+                }}
+                className="h-11 rounded-btn bg-violet px-5 text-sm font-extrabold text-violet-ink hover:brightness-95"
+              >
+                Time out via QR
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

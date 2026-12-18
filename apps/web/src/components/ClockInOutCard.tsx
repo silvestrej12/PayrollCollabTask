@@ -77,29 +77,17 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
     (
       token: string | null,
       code: string,
-      autoClockedIn: boolean,
-      meta?: { email?: string; role?: StaffRole },
+      isTimedIn: boolean,
+      meta?: { email?: string; role?: StaffRole; timeIn?: string | null },
     ) => {
-      const timestamp = new Date().toISOString();
-      const log: AttendanceLogItem | undefined = autoClockedIn
-        ? {
-            id: crypto.randomUUID(),
-            eventType: 'CLOCK_IN',
-            occurredAt: timestamp,
-          }
-        : undefined;
-
-      onSignedIn(
-        {
-          accessToken: token,
-          employeeCode: code || 'STAFF',
-          email: meta?.email,
-          role: meta?.role,
-          isClockedIn: autoClockedIn,
-          clockInAt: autoClockedIn ? timestamp : null,
-        },
-        log,
-      );
+      onSignedIn({
+        accessToken: token,
+        employeeCode: code || 'STAFF',
+        email: meta?.email,
+        role: meta?.role,
+        isClockedIn: isTimedIn,
+        clockInAt: meta?.timeIn ?? null,
+      });
     },
     [onSignedIn],
   );
@@ -111,7 +99,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            autoClockIn: !offShift,
+            autoClockIn: false,
             ttlSeconds: durationSeconds,
           }),
         });
@@ -182,17 +170,21 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
             role?: StaffRole;
             employee?: { employeeCode?: string };
           };
-          attendance?: { autoClockInApplied?: boolean };
+          attendance?: {
+            isTimedIn?: boolean;
+            timeIn?: string | null;
+          };
         };
 
         if (data.status === 'APPROVED' && !cancelled) {
           completeSignIn(
             data.accessToken ?? null,
             data.user?.employee?.employeeCode ?? 'STAFF',
-            !viewOnlyOffShift || Boolean(data.attendance?.autoClockInApplied),
+            Boolean(data.attendance?.isTimedIn),
             {
               email: data.user?.email,
               role: data.user?.role,
+              timeIn: data.attendance?.timeIn ?? null,
             },
           );
         }
@@ -264,7 +256,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
         body: JSON.stringify({
           employeeCode: employeeCode.trim(),
           totpCode: totpCode.trim(),
-          autoClockIn: !viewOnlyOffShift,
+          autoClockIn: false,
         }),
       });
 
@@ -276,15 +268,19 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
             role?: StaffRole;
             employee?: { employeeCode?: string };
           };
-          attendance?: { autoClockInApplied?: boolean };
+          attendance?: {
+            isTimedIn?: boolean;
+            timeIn?: string | null;
+          };
         };
         completeSignIn(
           data.accessToken ?? null,
           data.user?.employee?.employeeCode ?? employeeCode.trim(),
-          !viewOnlyOffShift || Boolean(data.attendance?.autoClockInApplied),
+          Boolean(data.attendance?.isTimedIn),
           {
             email: data.user?.email,
             role: data.user?.role,
+            timeIn: data.attendance?.timeIn ?? null,
           },
         );
         return;
@@ -451,8 +447,8 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
         </div>
 
         <p className="text-center text-base text-white/75 lg:text-left">
-          Signing in starts your shift automatically. Logging out clocks you out
-          automatically.
+          Sign-in and log-out are decoupled from attendance. Use the rotating
+          Attendance QR code to Time In and Time Out.
         </p>
       </section>
 
@@ -463,7 +459,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
             Passwordless staff sign-in
           </p>
           <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">
-            Sign in and start shift
+            Sign in to Paylo
           </h1>
           <p className="mt-3 text-lg leading-relaxed text-muted">
             No email or password needed. Scan the QR code on the left with your
@@ -542,11 +538,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
               disabled={submitting}
               className="w-full rounded-btn bg-violet px-6 py-4 text-lg font-extrabold text-violet-ink shadow-paylo transition hover:brightness-95 focus:outline-none focus:ring-[3px] focus:ring-royal/40 disabled:opacity-60"
             >
-              {submitting
-                ? 'Verifying PIN...'
-                : viewOnlyOffShift
-                  ? 'Sign in (view only)'
-                  : 'Sign in and clock in'}
+              {submitting ? 'Verifying PIN...' : 'Sign in'}
             </button>
           </form>
 

@@ -49,9 +49,33 @@ enum AttendanceEventType {
 
 enum AttendanceRecordStatus {
   INCOMPLETE
+  INCOMPLETE_NEEDS_APPROVAL
+  NEEDS_REVIEW
   COMPLETE
   APPROVED
   ADJUSTED
+  ABSENT
+}
+
+enum AttendanceCorrectionType {
+  MISSED_PUNCH
+  WRONG_PUNCH
+  OFFICIAL_BUSINESS
+  WFH
+  OVERTIME
+}
+
+enum AttendanceScanOutcome {
+  ACCEPTED
+  IGNORED_DUPLICATE
+  REJECTED_EXPIRED
+  REJECTED_REUSED
+  REJECTED_INVALID
+  REJECTED_DEVICE
+  REJECTED_IP
+  REJECTED_GEOFENCE
+  REJECTED_ALREADY_COMPLETED
+  REJECTED_PERIOD_LOCKED
 }
 
 enum ApprovalStatus {
@@ -116,18 +140,22 @@ enum PaymentStatus {
 // ============================================================================
 
 model Branch {
-  id                String          @id @default(uuid())
-  code              String          @unique
+  id                String                @id @default(uuid())
+  code              String                @unique
   name              String
-  region            String          // e.g., "Region VII - Central Visayas"
-  geographicalClass String          // e.g., "Class A"
+  region            String                // e.g., "Region VII - Central Visayas"
+  geographicalClass String                // e.g., "Class A"
   address           String?
-  isActive          Boolean         @default(true)
+  latitude          Float?
+  longitude         Float?
+  allowedIps        String[]              @default([])
+  isActive          Boolean               @default(true)
   users             User[]
   employees         Employee[]
   payrollPeriods    PayrollPeriod[]
-  createdAt         DateTime        @default(now()) @db.Timestamptz(6)
-  updatedAt         DateTime        @updatedAt @db.Timestamptz(6)
+  qrTokens          AttendanceQrToken[]
+  createdAt         DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime              @updatedAt @db.Timestamptz(6)
 
   @@map("branches")
 }
@@ -184,7 +212,10 @@ model User {
   approvals          AttendanceApproval[] @relation("AttendanceApprover")
   preparedPayrolls   PayrollPeriod[]      @relation("PayrollPreparer")
   approvedPayrolls   PayrollPeriod[]      @relation("PayrollApprover")
+  lockedPeriods      PayrollPeriod[]      @relation("AttendancePeriodLocker")
   qrChallenges       QrLoginChallenge[]   @relation("QrChallengeApprover")
+  registeredDevices  RegisteredDevice[]
+  notifications      Notification[]
   createdAt          DateTime             @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime             @updatedAt @db.Timestamptz(6)
 
@@ -218,20 +249,36 @@ model QrLoginChallenge {
 // ============================================================================
 
 model ClientSetting {
-  id                       String                  @id @default(uuid())
-  companyName              String
-  timezone                 String                  @default("Asia/Manila")
-  payrollFrequency         PayrollFrequency        @default(SEMI_MONTHLY)
-  firstCutoffStartDay      Int                     @default(26)
-  firstCutoffEndDay        Int                     @default(10)
-  firstPayday              Int                     @default(15)
-  secondCutoffStartDay     Int                     @default(11)
-  secondCutoffEndDay       Int                     @default(25)
-  secondPayday             Int                     @default(30)
-  contributionSplitPolicy  ContributionSplitPolicy @default(SPLIT_50_50)
-  isRetailServiceUnder10   Boolean                 @default(false)
-  createdAt                DateTime                @default(now()) @db.Timestamptz(6)
-  updatedAt                DateTime                @updatedAt @db.Timestamptz(6)
+  id                          String                  @id @default(uuid())
+  companyName                 String
+  timezone                    String                  @default("Asia/Manila")
+  payrollFrequency            PayrollFrequency        @default(SEMI_MONTHLY)
+  firstCutoffStartDay         Int                     @default(26)
+  firstCutoffEndDay           Int                     @default(10)
+  firstPayday                 Int                     @default(15)
+  secondCutoffStartDay        Int                     @default(11)
+  secondCutoffEndDay          Int                     @default(25)
+  secondPayday                Int                     @default(30)
+  contributionSplitPolicy     ContributionSplitPolicy @default(SPLIT_50_50)
+  isRetailServiceUnder10      Boolean                 @default(false)
+
+  // Configurable Attendance & QR Security Policies
+  qrTokenTtlSeconds           Int                     @default(60)
+  scanCooldownMinutes         Int                     @default(3)
+  lateGraceMinutes            Int                     @default(10)
+  earlyOutThresholdMinutes    Int                     @default(30)
+  missingTimeoutCutoffMinutes Int                     @default(120)
+  missingTimeoutClosePolicy   String                  @default("SHIFT_END")
+  minShiftMinutes             Int                     @default(120)
+  maxShiftMinutes             Int                     @default(720)
+  requireRegisteredDevice     Boolean                 @default(false)
+  requireOfficeNetwork        Boolean                 @default(false)
+  allowedOfficeIps            String[]                @default([])
+  requireGeofence             Boolean                 @default(false)
+  geofenceRadiusMeters        Int                     @default(100)
+
+  createdAt                   DateTime                @default(now()) @db.Timestamptz(6)
+  updatedAt                   DateTime                @updatedAt @db.Timestamptz(6)
 
   @@map("client_settings")
 }
@@ -288,6 +335,8 @@ model Employee {
   attendanceEvents         AttendanceEvent[]
   attendanceRecords        AttendanceRecord[]
   attendanceAdjustments    AttendanceAdjustment[]
+  attendanceScanLogs       AttendanceScanLog[]
+  attendancePeriodSummaries AttendancePeriodSummary[]
   overtimeRequests         OvertimeRequest[]
   leaveRequests            LeaveRequest[]
   payrolls                 Payroll[]
@@ -368,13 +417,17 @@ model WorkSchedule {
   @@map("work_schedules")
 }
 
-/// Raw immutable clock-in / clock-out events generated with server timestamps
+/// Raw immutable clock-in / clock-out events generated with server timestamps via validated QR scans
 model AttendanceEvent {
   id         String              @id @default(uuid())
   employeeId String
   employee   Employee            @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   eventType  AttendanceEventType
   occurredAt DateTime            @default(now()) @db.Timestamptz(6)
+  qrTokenId  String?
+  deviceId   String?
+  latitude   Float?
+  longitude  Float?
   sourceIp   String?
   userAgent  String?
   notes      String?
@@ -384,7 +437,8 @@ model AttendanceEvent {
   @@map("attendance_events")
 }
 
-/// Processed daily attendance summary derived from raw events
+/// Processed daily attendance summary derived from raw events.
+/// Original QR punches are preserved in originalTimeIn / originalTimeOut and never overwritten.
 model AttendanceRecord {
   id               String                 @id @default(uuid())
   employeeId       String
@@ -392,11 +446,17 @@ model AttendanceRecord {
   workDate         DateTime               @db.Date
   timeIn           DateTime?              @db.Timestamptz(6)
   timeOut          DateTime?              @db.Timestamptz(6)
+  originalTimeIn   DateTime?              @db.Timestamptz(6)
+  originalTimeOut  DateTime?              @db.Timestamptz(6)
   regularMinutes   Int                    @default(0)
   overtimeMinutes  Int                    @default(0)
   nightDiffMinutes Int                    @default(0)
   lateMinutes      Int                    @default(0)
   undertimeMinutes Int                    @default(0)
+  isEarlyOut       Boolean                @default(false)
+  isAutoClosed     Boolean                @default(false)
+  autoClosedAt     DateTime?              @db.Timestamptz(6)
+  exceptionFlags   String[]               @default([])
   status           AttendanceRecordStatus @default(INCOMPLETE)
   adjustments      AttendanceAdjustment[]
   createdAt        DateTime               @default(now()) @db.Timestamptz(6)
@@ -404,28 +464,127 @@ model AttendanceRecord {
 
   @@unique([employeeId, workDate])
   @@index([workDate])
+  @@index([status, workDate])
   @@map("attendance_records")
 }
 
 /// Separate correction requests; original attendance_events remain untouched
 model AttendanceAdjustment {
-  id                 String               @id @default(uuid())
+  id                 String                   @id @default(uuid())
   employeeId         String
-  employee           Employee             @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee           Employee                 @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   attendanceRecordId String?
-  attendanceRecord   AttendanceRecord?    @relation(fields: [attendanceRecordId], references: [id])
-  workDate           DateTime             @db.Date
-  requestedTimeIn    DateTime?            @db.Timestamptz(6)
-  requestedTimeOut   DateTime?            @db.Timestamptz(6)
+  attendanceRecord   AttendanceRecord?        @relation(fields: [attendanceRecordId], references: [id])
+  correctionType     AttendanceCorrectionType @default(MISSED_PUNCH)
+  workDate           DateTime                 @db.Date
+  requestedTimeIn    DateTime?                @db.Timestamptz(6)
+  requestedTimeOut   DateTime?                @db.Timestamptz(6)
+  requestedOtMinutes Int?
   reason             String
-  status             ApprovalStatus       @default(PENDING)
+  attachmentUrl      String?
+  status             ApprovalStatus           @default(PENDING)
   approvals          AttendanceApproval[]
-  createdAt          DateTime             @default(now()) @db.Timestamptz(6)
-  updatedAt          DateTime             @updatedAt @db.Timestamptz(6)
+  createdAt          DateTime                 @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime                 @updatedAt @db.Timestamptz(6)
 
   @@index([employeeId, status])
   @@index([attendanceRecordId])
   @@map("attendance_adjustments")
+}
+
+/// Short-lived, rotating, single-use signed QR tokens for explicit attendance punches
+model AttendanceQrToken {
+  id               String    @id @default(uuid())
+  tokenId          String    @unique
+  branchId         String?
+  branch           Branch?   @relation(fields: [branchId], references: [id])
+  issuedForUserId  String?
+  signature        String
+  expiresAt        DateTime  @db.Timestamptz(6)
+  consumedAt       DateTime? @db.Timestamptz(6)
+  consumedByEmpId  String?
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+
+  @@index([expiresAt])
+  @@index([branchId])
+  @@map("attendance_qr_tokens")
+}
+
+/// Audit log of all QR scan attempts (accepted, duplicate cooldown, expired, reused, out-of-geofence, etc.)
+model AttendanceScanLog {
+  id             String                @id @default(uuid())
+  employeeId     String?
+  employee       Employee?             @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+  tokenId        String?
+  outcome        AttendanceScanOutcome
+  reason         String?
+  sourceIp       String?
+  deviceId       String?
+  latitude       Float?
+  longitude      Float?
+  distanceMeters Float?
+  occurredAt     DateTime              @default(now()) @db.Timestamptz(6)
+
+  @@index([occurredAt])
+  @@index([outcome, occurredAt])
+  @@index([employeeId, occurredAt])
+  @@map("attendance_scan_logs")
+}
+
+/// Registered staff devices for optional device-binding validation
+model RegisteredDevice {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId    String
+  deviceLabel String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([userId, deviceId])
+  @@index([userId])
+  @@map("registered_devices")
+}
+
+/// In-app notifications for employees (e.g., correction request approved/rejected)
+model Notification {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type       String
+  title      String
+  message    String
+  entityType String?
+  entityId   String?
+  isRead     Boolean  @default(false)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+/// Locked attendance totals per employee at payroll cutoff
+model AttendancePeriodSummary {
+  id               String        @id @default(uuid())
+  payrollPeriodId  String
+  payrollPeriod    PayrollPeriod @relation(fields: [payrollPeriodId], references: [id], onDelete: Cascade)
+  employeeId       String
+  employee         Employee      @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  regularMinutes   Int           @default(0)
+  lateMinutes      Int           @default(0)
+  undertimeMinutes Int           @default(0)
+  overtimeMinutes  Int           @default(0)
+  nightDiffMinutes Int           @default(0)
+  absentDays       Int           @default(0)
+  approvedDays     Int           @default(0)
+  excludedDays     Int           @default(0)
+  lockedAt         DateTime      @default(now()) @db.Timestamptz(6)
+  lockedById       String?
+
+  @@unique([payrollPeriodId, employeeId])
+  @@index([payrollPeriodId])
+  @@map("attendance_period_summaries")
 }
 
 /// Approval audit trail enforcing non-self-approval in application logic
@@ -498,10 +657,14 @@ model PayrollPeriod {
   status           PayrollStatus    @default(DRAFT)
   preparedById     String?
   preparedBy       User?            @relation("PayrollPreparer", fields: [preparedById], references: [id])
-  approvedById     String?
-  approvedBy       User?            @relation("PayrollApprover", fields: [approvedById], references: [id])
-  approvedAt       DateTime?        @db.Timestamptz(6)
-  payrolls         Payroll[]
+  approvedById              String?
+  approvedBy                User?                     @relation("PayrollApprover", fields: [approvedById], references: [id])
+  approvedAt                DateTime?                 @db.Timestamptz(6)
+  attendanceLockedAt        DateTime?                 @db.Timestamptz(6)
+  attendanceLockedById      String?
+  attendanceLockedBy        User?                     @relation("AttendancePeriodLocker", fields: [attendanceLockedById], references: [id])
+  attendanceSummaries       AttendancePeriodSummary[]
+  payrolls                  Payroll[]
   createdAt        DateTime         @default(now()) @db.Timestamptz(6)
   updatedAt        DateTime         @updatedAt @db.Timestamptz(6)
 
