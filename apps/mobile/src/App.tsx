@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { QrScannerPanel } from './components/QrScannerPanel';
+import {
+  decodeQrFromImageFile,
+  QrScannerPanel,
+} from './components/QrScannerPanel';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   generateBrowserTotp,
@@ -309,6 +312,31 @@ export function App() {
     void approveChallengeById(challengeId);
   };
 
+  const handleCardImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const decoded = await decodeQrFromImageFile(file);
+      if (!decoded) {
+        setApprovalStatus({
+          kind: 'error',
+          text: 'No QR code found in that image. Try cropping closer to the QR square or pasting the Reference code.',
+        });
+        return;
+      }
+      handleDecodedQr(decoded);
+    } catch {
+      setApprovalStatus({
+        kind: 'error',
+        text: 'Could not decode that image. Try a clear PNG/JPG screenshot or paste the Reference code.',
+      });
+    }
+  };
+
   // Mobile Account Sign-In Screen (fetches real per-account TOTP secret from Supabase)
   if (!token || !profile) {
     return (
@@ -447,95 +475,16 @@ export function App() {
   // Dedicated Full-Screen QR Scanning Page opened by the bottom-center circle button
   if (qrScanPageOpen) {
     return (
-      <div className="mx-auto flex h-[100dvh] max-w-md flex-col bg-bg text-ink">
-        <header className="border-b border-border bg-navy px-5 pb-3.5 pt-[max(1rem,env(safe-area-inset-top))]">
-          <div className="flex items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => setQrScanPageOpen(false)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3.5 py-1.5 text-sm font-bold text-white transition active:scale-95"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-4 w-4"
-              >
-                <path d="M15 18l-6-6 6-6" />
-              </svg>
-              Back
-            </button>
-
-            <h1 className="text-base font-extrabold text-white">
-              Scan Website QR
-            </h1>
-
-            <span className="w-[72px] text-right text-xs font-semibold text-white/75">
-              {empCode}
-            </span>
-          </div>
-        </header>
-
-        <main className="flex-1 overflow-y-auto px-5 py-5">
-          <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
-            <h2 className="text-lg font-bold text-ink">
-              Point camera at website QR
-            </h2>
-            <p className="mt-1 text-sm leading-6 text-muted">
-              Scan the QR code on the Paylo website, upload a screenshot, or
-              paste the reference code below to sign in and clock in.
-            </p>
-
-            <div className="mt-4 space-y-3">
-              <QrScannerPanel
-                autoStart
-                disabled={approving}
-                onDecoded={handleDecodedQr}
-                onError={(text) => setApprovalStatus({ kind: 'error', text })}
-              />
-
-              <input
-                type="text"
-                autoCapitalize="none"
-                autoCorrect="off"
-                enterKeyHint="send"
-                value={challengeInput}
-                onChange={(e) => setChallengeInput(e.target.value)}
-                placeholder="Or paste Reference code from web QR"
-                className="h-[48px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
-              />
-
-              <button
-                type="button"
-                disabled={approving}
-                onClick={() => void handleApproveWebsiteQr()}
-                className="h-[48px] w-full rounded-btn bg-violet px-4 text-base font-extrabold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
-              >
-                {approving
-                  ? 'Matching with Supabase...'
-                  : 'Approve sign-in & clock in'}
-              </button>
-            </div>
-
-            {approvalStatus && (
-              <p
-                role={approvalStatus.kind === 'error' ? 'alert' : 'status'}
-                className={`mt-3 rounded-input px-3.5 py-2.5 text-sm font-semibold ${
-                  approvalStatus.kind === 'error'
-                    ? 'bg-error-bg text-error-fg'
-                    : 'bg-paid-bg text-paid-fg'
-                }`}
-              >
-                {approvalStatus.text}
-              </p>
-            )}
-          </section>
-        </main>
-      </div>
+      <QrScannerPanel
+        onClose={() => setQrScanPageOpen(false)}
+        onDecoded={handleDecodedQr}
+        onError={(text) => setApprovalStatus({ kind: 'error', text })}
+        challengeInput={challengeInput}
+        onChallengeInputChange={setChallengeInput}
+        onApproveManual={() => void handleApproveWebsiteQr()}
+        approving={approving}
+        approvalStatus={approvalStatus}
+      />
     );
   }
 
@@ -613,25 +562,64 @@ export function App() {
               </p>
             </section>
 
-            {/* Quick Card pointing to the dedicated QR Scanner page */}
+            {/* Match Website QR or Reference Code (Upload QR Image or Paste Reference Code) */}
             <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
               <h2 className="text-lg font-bold text-ink">
-                Sign in on website with QR
+                Match website QR or reference code
               </h2>
               <p className="mt-1 text-sm leading-6 text-muted">
-                Tap the circle QR button at the bottom center anytime to open
-                the full-screen scanner and approve website login.
+                Upload a screenshot of the website QR code, or paste the
+                reference code displayed beneath it to approve sign-in via
+                Supabase.
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setApprovalStatus(null);
-                  setQrScanPageOpen(true);
-                }}
-                className="mt-4 h-[48px] w-full rounded-btn bg-navy px-4 text-base font-bold text-white transition active:scale-[0.98]"
-              >
-                Open QR scanner
-              </button>
+
+              <div className="mt-4 space-y-3">
+                <label className="flex h-[48px] w-full cursor-pointer items-center justify-center rounded-btn border border-dashed border-royal bg-paid-bg/70 px-3 text-center text-sm font-bold text-royal transition active:scale-[0.98]">
+                  <span>Upload QR image</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={approving}
+                    onChange={(e) => void handleCardImageUpload(e)}
+                    className="sr-only"
+                  />
+                </label>
+
+                <input
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  enterKeyHint="send"
+                  value={challengeInput}
+                  onChange={(e) => setChallengeInput(e.target.value)}
+                  placeholder="Or paste Reference code from web QR"
+                  className="h-[48px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
+                />
+
+                <button
+                  type="button"
+                  disabled={approving}
+                  onClick={() => void handleApproveWebsiteQr()}
+                  className="h-[48px] w-full rounded-btn bg-violet px-4 text-base font-extrabold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
+                >
+                  {approving
+                    ? 'Matching with Supabase...'
+                    : 'Approve sign-in & clock in'}
+                </button>
+              </div>
+
+              {approvalStatus && (
+                <p
+                  role={approvalStatus.kind === 'error' ? 'alert' : 'status'}
+                  className={`mt-3 rounded-input px-3.5 py-2.5 text-sm font-semibold ${
+                    approvalStatus.kind === 'error'
+                      ? 'bg-error-bg text-error-fg'
+                      : 'bg-paid-bg text-paid-fg'
+                  }`}
+                >
+                  {approvalStatus.text}
+                </p>
+              )}
             </section>
           </div>
         )}
