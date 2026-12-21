@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AttendanceCalendar } from './components/AttendanceCalendar';
-import {
-  decodeQrFromImageFile,
-  QrScannerPanel,
-} from './components/QrScannerPanel';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { isSupabaseConfigured } from './lib/supabase';
 import {
   generateBrowserTotp,
   getSecondsRemainingInWindow,
 } from './lib/totp';
+
+const AttendanceCalendar = lazy(() =>
+  import('./components/AttendanceCalendar').then((m) => ({
+    default: m.AttendanceCalendar,
+  })),
+);
+const QrScannerPanel = lazy(() =>
+  import('./components/QrScannerPanel').then((m) => ({
+    default: m.QrScannerPanel,
+  })),
+);
 
 type MobileTab = 'authenticator' | 'attendance' | 'payslips' | 'account';
 
@@ -62,8 +68,20 @@ const DEFAULT_API_BASE = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api'
 ).replace(/\/+$/, '');
 const TOKEN_STORAGE_KEY = 'payroll_mobile_token';
+const PROFILE_CACHE_KEY = 'payroll_mobile_profile_cache_v1';
 const API_BASE_STORAGE_KEY = 'payroll_mobile_api_base';
 const DEVICE_ID_STORAGE_KEY = 'payroll_mobile_device_id';
+
+function loadCachedMobileProfile(): MobileProfile | null {
+  try {
+    const raw = window.localStorage.getItem(PROFILE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as MobileProfile;
+    return parsed && typeof parsed.id === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 function getOrCreateDeviceId(): string {
   const existing = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
@@ -139,9 +157,15 @@ export function App() {
   const [token, setToken] = useState<string | null>(() =>
     window.localStorage.getItem(TOKEN_STORAGE_KEY),
   );
-  const [profile, setProfile] = useState<MobileProfile | null>(null);
-  const [loadingProfile, setLoadingProfile] = useState<boolean>(() =>
-    Boolean(window.localStorage.getItem(TOKEN_STORAGE_KEY)),
+  const [profile, setProfile] = useState<MobileProfile | null>(() =>
+    window.localStorage.getItem(TOKEN_STORAGE_KEY)
+      ? loadCachedMobileProfile()
+      : null,
+  );
+  const [loadingProfile, setLoadingProfile] = useState<boolean>(
+    () =>
+      Boolean(window.localStorage.getItem(TOKEN_STORAGE_KEY)) &&
+      !loadCachedMobileProfile(),
   );
 
   // Mobile account login & registration form state
@@ -200,6 +224,7 @@ export function App() {
 
         if (!res.ok) {
           window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+          window.localStorage.removeItem(PROFILE_CACHE_KEY);
           setToken(null);
           setProfile(null);
           return;
@@ -207,6 +232,11 @@ export function App() {
 
         const data = (await res.json()) as MobileProfile;
         setProfile(data);
+        try {
+          window.localStorage.setItem(PROFILE_CACHE_KEY, JSON.stringify(data));
+        } catch {
+          // Ignore storage quota errors
+        }
       } catch {
         const msg = `Cannot reach API server at ${apiBase}. Make sure your phone and PC are on the same Wi-Fi and \`npm run dev:api\` is running.`;
         setLoginError(msg);
@@ -246,12 +276,21 @@ export function App() {
 
     void refresh();
     const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       void refresh();
     }, 1000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       active = false;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [profile?.totpSecret]);
 
@@ -385,6 +424,7 @@ export function App() {
 
   const handleMobileSignOut = () => {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(PROFILE_CACHE_KEY);
     setToken(null);
     setProfile(null);
     setApprovalStatus(null);
@@ -588,6 +628,9 @@ export function App() {
     if (!file) return;
 
     try {
+      const { decodeQrFromImageFile } = await import(
+        './components/QrScannerPanel'
+      );
       const decoded = await decodeQrFromImageFile(file);
       if (!decoded) {
         showErrorModal(
@@ -1155,16 +1198,24 @@ export function App() {
   if (qrScanPageOpen) {
     return (
       <>
-        <QrScannerPanel
-          onClose={() => setQrScanPageOpen(false)}
-          onDecoded={handleDecodedQr}
-          onError={(text) => showErrorModal('Scanner Error', text)}
-          challengeInput={challengeInput}
-          onChallengeInputChange={setChallengeInput}
-          onApproveManual={() => void handleApproveWebsiteQr()}
-          approving={approving}
-          approvalStatus={approvalStatus}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black text-sm font-bold text-white">
+              Opening QR scanner...
+            </div>
+          }
+        >
+          <QrScannerPanel
+            onClose={() => setQrScanPageOpen(false)}
+            onDecoded={handleDecodedQr}
+            onError={(text) => showErrorModal('Scanner Error', text)}
+            challengeInput={challengeInput}
+            onChallengeInputChange={setChallengeInput}
+            onApproveManual={() => void handleApproveWebsiteQr()}
+            approving={approving}
+            approvalStatus={approvalStatus}
+          />
+        </Suspense>
         {feedbackModalElement}
       </>
     );
@@ -1324,7 +1375,15 @@ export function App() {
               </div>
             </section>
 
-            <AttendanceCalendar apiBase={apiBase} token={token} />
+            <Suspense
+              fallback={
+                <div className="rounded-card border border-border bg-surface p-6 text-center text-sm font-semibold text-muted">
+                  Loading shift calendar...
+                </div>
+              }
+            >
+              <AttendanceCalendar apiBase={apiBase} token={token} />
+            </Suspense>
           </div>
         )}
 

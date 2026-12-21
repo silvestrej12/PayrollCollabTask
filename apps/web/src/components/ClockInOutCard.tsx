@@ -173,6 +173,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
     };
 
     const pollTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       void pollOnce();
     }, 2000);
 

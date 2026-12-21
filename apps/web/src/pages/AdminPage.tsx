@@ -466,12 +466,25 @@ export function AdminPage({
     void loadPolicy();
     void loadAccounts();
 
-    // Auto-refresh live staff & pending registrations every 10s
+    // Auto-refresh live staff & pending registrations every 10s only while tab is visible
     const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
       void loadActiveStaff();
       void loadAccounts();
     }, 10_000);
-    return () => window.clearInterval(refreshTimer);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void loadActiveStaff();
+        void loadAccounts();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.clearInterval(refreshTimer);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [adminToken, loadActiveStaff, loadPolicy, loadAccounts]);
 
   useEffect(() => {

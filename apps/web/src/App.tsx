@@ -1,15 +1,68 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ClockInOutCard,
-  SignedInSession,
-} from './components/ClockInOutCard';
-import { AdminPage } from './pages/AdminPage';
-import { PayrollPage } from './pages/PayrollPage';
-import { PeoplePage } from './pages/PeoplePage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { TimePage } from './pages/TimePage';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import type { SignedInSession } from './components/ClockInOutCard';
 import { AttendanceLogItem, STAFF_ROLE_LABELS, StaffRole } from './types/auth';
+
+const ClockInOutCard = lazy(() =>
+  import('./components/ClockInOutCard').then((m) => ({
+    default: m.ClockInOutCard,
+  })),
+);
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
+);
+const PayrollPage = lazy(() =>
+  import('./pages/PayrollPage').then((m) => ({ default: m.PayrollPage })),
+);
+const PeoplePage = lazy(() =>
+  import('./pages/PeoplePage').then((m) => ({ default: m.PeoplePage })),
+);
+const ReportsPage = lazy(() =>
+  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const TimePage = lazy(() =>
+  import('./pages/TimePage').then((m) => ({ default: m.TimePage })),
+);
+
+const SESSION_STORAGE_KEY = 'paylo_web_session_v1';
+
+function loadPersistedSession(): SignedInSession | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SignedInSession;
+    return parsed && typeof parsed.employeeCode === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePersistedSession(session: SignedInSession | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!session) {
+      window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    } else {
+      window.sessionStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify(session),
+      );
+    }
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+function PageLoadingFallback() {
+  return (
+    <div className="flex min-h-[260px] items-center justify-center rounded-card border border-border bg-surface p-8 text-base font-semibold text-muted shadow-paylo">
+      Loading page...
+    </div>
+  );
+}
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
@@ -116,12 +169,28 @@ const RUN_STEPS = [
   { label: 'Pay out', state: 'upcoming' as const },
 ];
 
-function isAdminPathname(): boolean {
-  if (typeof window === 'undefined') return false;
-  return (
-    window.location.pathname.toLowerCase().startsWith('/admin') ||
-    window.location.hash.toLowerCase().startsWith('#/admin')
-  );
+const VALID_SECTIONS: NavSection[] = [
+  'dashboard',
+  'admin',
+  'people',
+  'payroll',
+  'time',
+  'reports',
+  'settings',
+];
+
+function getNavSectionFromLocation(): NavSection {
+  if (typeof window === 'undefined') return 'dashboard';
+  const raw = (
+    window.location.pathname.replace(/^\/+/, '') ||
+    window.location.hash.replace(/^#\/?/, '')
+  )
+    .split('/')[0]
+    .toLowerCase();
+  if ((VALID_SECTIONS as string[]).includes(raw)) {
+    return raw as NavSection;
+  }
+  return 'dashboard';
 }
 
 const ADMIN_ROUTE_SESSION: SignedInSession = {
@@ -134,12 +203,16 @@ const ADMIN_ROUTE_SESSION: SignedInSession = {
 
 export function App() {
   const [session, setSession] = useState<SignedInSession | null>(() => {
-    if (isAdminPathname()) return ADMIN_ROUTE_SESSION;
+    const saved = loadPersistedSession();
+    if (saved) return saved;
+    if (getNavSectionFromLocation() === 'admin') return ADMIN_ROUTE_SESSION;
     return REQUIRE_SIGN_IN ? null : DEV_BYPASS_SESSION;
   });
-  const [activeRole, setActiveRole] = useState<StaffRole>('OWNER');
+  const [activeRole, setActiveRole] = useState<StaffRole>(
+    () => loadPersistedSession()?.role ?? 'OWNER',
+  );
   const [activeNav, setActiveNav] = useState<NavSection>(() =>
-    isAdminPathname() ? 'admin' : 'dashboard',
+    getNavSectionFromLocation(),
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [payrollSubmitted, setPayrollSubmitted] = useState(false);
@@ -149,28 +222,28 @@ export function App() {
   const handleAdminAuthenticated = useCallback(
     (nextSession: SignedInSession) => {
       setSession(nextSession);
+      savePersistedSession(nextSession);
       if (nextSession.role) setActiveRole(nextSession.role);
     },
     [],
   );
 
-  const navigateTo = (section: NavSection) => {
+  const navigateTo = useCallback((section: NavSection) => {
     setActiveNav(section);
     if (typeof window !== 'undefined') {
-      const targetPath = section === 'admin' ? '/admin' : '/';
+      const targetPath = section === 'dashboard' ? '/' : `/${section}`;
       if (window.location.pathname !== targetPath) {
         window.history.pushState({}, '', targetPath);
       }
     }
-  };
+  }, []);
 
   useEffect(() => {
     const onPopState = () => {
-      if (isAdminPathname()) {
-        setActiveNav('admin');
+      const next = getNavSectionFromLocation();
+      setActiveNav(next);
+      if (next === 'admin') {
         setSession((prev) => prev ?? ADMIN_ROUTE_SESSION);
-      } else {
-        setActiveNav('dashboard');
       }
     };
     window.addEventListener('popstate', onPopState);
@@ -182,6 +255,7 @@ export function App() {
     initialLog?: AttendanceLogItem,
   ) => {
     setSession(nextSession);
+    savePersistedSession(nextSession);
     if (nextSession.role) {
       setActiveRole(nextSession.role);
     }
@@ -199,6 +273,7 @@ export function App() {
     }
 
     setShowLogoutPrompt(false);
+    savePersistedSession(null);
     setSession(null);
   };
 
@@ -223,7 +298,11 @@ export function App() {
 
   // Full-page Paylo Sign-In experience when signed out
   if (!session) {
-    return <ClockInOutCard onSignedIn={handleSignedIn} />;
+    return (
+      <Suspense fallback={<PageLoadingFallback />}>
+        <ClockInOutCard onSignedIn={handleSignedIn} />
+      </Suspense>
+    );
   }
 
   const maxChartAmount = 600000;
@@ -372,34 +451,46 @@ export function App() {
           </div>
 
           {activeNav === 'admin' ? (
-            <AdminPage
-              accessToken={session.accessToken}
-              currentEmployeeCode={session.employeeCode}
-              autoUnlock
-              onAdminAuthenticated={handleAdminAuthenticated}
-            />
+            <Suspense fallback={<PageLoadingFallback />}>
+              <AdminPage
+                accessToken={session.accessToken}
+                currentEmployeeCode={session.employeeCode}
+                autoUnlock
+                onAdminAuthenticated={handleAdminAuthenticated}
+              />
+            </Suspense>
           ) : activeNav === 'people' ? (
-            <PeoplePage
-              activeRole={activeRole}
-              currentEmployeeCode={session.employeeCode}
-              searchQuery={searchQuery}
-            />
+            <Suspense fallback={<PageLoadingFallback />}>
+              <PeoplePage
+                activeRole={activeRole}
+                currentEmployeeCode={session.employeeCode}
+                searchQuery={searchQuery}
+              />
+            </Suspense>
           ) : activeNav === 'payroll' ? (
-            <PayrollPage
-              activeRole={activeRole}
-              currentEmployeeCode={session.employeeCode}
-            />
+            <Suspense fallback={<PageLoadingFallback />}>
+              <PayrollPage
+                activeRole={activeRole}
+                currentEmployeeCode={session.employeeCode}
+              />
+            </Suspense>
           ) : activeNav === 'time' ? (
-            <TimePage
-              activeRole={activeRole}
-              currentEmployeeCode={session.employeeCode}
-              accessToken={session.accessToken}
-              logs={logs}
-            />
+            <Suspense fallback={<PageLoadingFallback />}>
+              <TimePage
+                activeRole={activeRole}
+                currentEmployeeCode={session.employeeCode}
+                accessToken={session.accessToken}
+                logs={logs}
+              />
+            </Suspense>
           ) : activeNav === 'reports' ? (
-            <ReportsPage activeRole={activeRole} />
+            <Suspense fallback={<PageLoadingFallback />}>
+              <ReportsPage activeRole={activeRole} />
+            </Suspense>
           ) : activeNav === 'settings' ? (
-            <SettingsPage activeRole={activeRole} />
+            <Suspense fallback={<PageLoadingFallback />}>
+              <SettingsPage activeRole={activeRole} />
+            </Suspense>
           ) : (
             <>
               {/* Hero Run Card + Right Side Cards */}
