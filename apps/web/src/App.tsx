@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ClockInOutCard,
   SignedInSession,
 } from './components/ClockInOutCard';
+import { AdminPage } from './pages/AdminPage';
 import { PayrollPage } from './pages/PayrollPage';
 import { PeoplePage } from './pages/PeoplePage';
 import { ReportsPage } from './pages/ReportsPage';
@@ -25,6 +26,7 @@ const DEV_BYPASS_SESSION: SignedInSession = {
 
 type NavSection =
   | 'dashboard'
+  | 'admin'
   | 'people'
   | 'payroll'
   | 'time'
@@ -51,6 +53,7 @@ const ROLE_SCOPE_NOTES: Record<StaffRole, string> = {
 
 const NAV_ITEMS: { id: NavSection; label: string }[] = [
   { id: 'dashboard', label: 'Dashboard' },
+  { id: 'admin', label: 'Admin' },
   { id: 'people', label: 'People' },
   { id: 'payroll', label: 'Payroll' },
   { id: 'time', label: 'Time' },
@@ -113,16 +116,66 @@ const RUN_STEPS = [
   { label: 'Pay out', state: 'upcoming' as const },
 ];
 
-export function App() {
-  const [session, setSession] = useState<SignedInSession | null>(() =>
-    REQUIRE_SIGN_IN ? null : DEV_BYPASS_SESSION,
+function isAdminPathname(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.location.pathname.toLowerCase().startsWith('/admin') ||
+    window.location.hash.toLowerCase().startsWith('#/admin')
   );
+}
+
+const ADMIN_ROUTE_SESSION: SignedInSession = {
+  accessToken: null,
+  employeeCode: 'ADM-001',
+  role: 'OWNER',
+  isClockedIn: false,
+  clockInAt: null,
+};
+
+export function App() {
+  const [session, setSession] = useState<SignedInSession | null>(() => {
+    if (isAdminPathname()) return ADMIN_ROUTE_SESSION;
+    return REQUIRE_SIGN_IN ? null : DEV_BYPASS_SESSION;
+  });
   const [activeRole, setActiveRole] = useState<StaffRole>('OWNER');
-  const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
+  const [activeNav, setActiveNav] = useState<NavSection>(() =>
+    isAdminPathname() ? 'admin' : 'dashboard',
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [payrollSubmitted, setPayrollSubmitted] = useState(false);
   const [logs, setLogs] = useState<AttendanceLogItem[]>([]);
   const [showLogoutPrompt, setShowLogoutPrompt] = useState(false);
+
+  const handleAdminAuthenticated = useCallback(
+    (nextSession: SignedInSession) => {
+      setSession(nextSession);
+      if (nextSession.role) setActiveRole(nextSession.role);
+    },
+    [],
+  );
+
+  const navigateTo = (section: NavSection) => {
+    setActiveNav(section);
+    if (typeof window !== 'undefined') {
+      const targetPath = section === 'admin' ? '/admin' : '/';
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (isAdminPathname()) {
+        setActiveNav('admin');
+        setSession((prev) => prev ?? ADMIN_ROUTE_SESSION);
+      } else {
+        setActiveNav('dashboard');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const handleSignedIn = (
     nextSession: SignedInSession,
@@ -205,7 +258,7 @@ export function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveNav(item.id)}
+                  onClick={() => navigateTo(item.id)}
                   className={`relative flex w-full items-center rounded-input px-4 py-3 text-left text-base font-semibold transition ${
                     isActive
                       ? 'bg-white/12 text-white'
@@ -318,7 +371,14 @@ export function App() {
             </span>
           </div>
 
-          {activeNav === 'people' ? (
+          {activeNav === 'admin' ? (
+            <AdminPage
+              accessToken={session.accessToken}
+              currentEmployeeCode={session.employeeCode}
+              autoUnlock
+              onAdminAuthenticated={handleAdminAuthenticated}
+            />
+          ) : activeNav === 'people' ? (
             <PeoplePage
               activeRole={activeRole}
               currentEmployeeCode={session.employeeCode}

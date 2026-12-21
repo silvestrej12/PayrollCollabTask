@@ -198,8 +198,8 @@ export function AttendanceCalendar({
     for (const rec of attendanceData.records ?? []) {
       const dateKey = toManilaDateKey(rec.workDate);
       const existing = map.get(dateKey);
-      const timeIn = rec.timeIn ?? existing?.timeIn ?? null;
-      const timeOut = rec.timeOut ?? existing?.timeOut ?? null;
+      const timeIn = rec.timeIn ?? null;
+      const timeOut = rec.timeOut ?? null;
       const computedMins =
         timeIn && timeOut
           ? Math.max(

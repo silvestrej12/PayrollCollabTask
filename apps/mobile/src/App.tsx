@@ -26,6 +26,38 @@ interface MobileProfile {
   totpSecret: string;
 }
 
+type FeedbackModalState =
+  | {
+      kind: 'time_in';
+      occurredAt: string;
+      lateMinutes?: number;
+    }
+  | {
+      kind: 'time_out';
+      occurredAt: string;
+      isEarlyOut?: boolean;
+      workedMinutes?: number;
+    }
+  | {
+      kind: 'web_signin';
+      challengeId: string;
+    }
+  | {
+      kind: 'cooldown';
+      cooldownMinutes: number;
+      retryAfterSeconds?: number;
+    }
+  | {
+      kind: 'registered';
+      employeeCode: string;
+      email: string;
+    }
+  | {
+      kind: 'error';
+      title: string;
+      message: string;
+    };
+
 const DEFAULT_API_BASE = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api'
 ).replace(/\/+$/, '');
@@ -58,6 +90,20 @@ const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
   second: '2-digit',
   hour12: true,
 });
+
+const manilaDateFormatter = new Intl.DateTimeFormat('en-PH', {
+  timeZone: 'Asia/Manila',
+  weekday: 'short',
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+
+function formatWorkedDuration(totalMinutes: number): string {
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return `${hours}h ${String(mins).padStart(2, '0')}m`;
+}
 
 function extractChallengeId(raw: string): string | null {
   const trimmed = raw.trim();
@@ -98,9 +144,16 @@ export function App() {
     Boolean(window.localStorage.getItem(TOKEN_STORAGE_KEY)),
   );
 
-  // Mobile account login form state
+  // Mobile account login & registration form state
+  const [authScreenMode, setAuthScreenMode] = useState<'login' | 'register'>(
+    'login',
+  );
   const [email, setEmail] = useState('owner@paylo.ph');
   const [password, setPassword] = useState('');
+  const [regFirstName, setRegFirstName] = useState('');
+  const [regLastName, setRegLastName] = useState('');
+  const [regEmployeeCode, setRegEmployeeCode] = useState('');
+  const [regContactNumber, setRegContactNumber] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
@@ -119,6 +172,14 @@ export function App() {
     kind: 'ok' | 'error';
     text: string;
   } | null>(null);
+  const [feedbackModal, setFeedbackModal] = useState<FeedbackModalState | null>(
+    null,
+  );
+
+  const showErrorModal = useCallback((title: string, message: string) => {
+    setApprovalStatus({ kind: 'error', text: message });
+    setFeedbackModal({ kind: 'error', title, message });
+  }, []);
 
   const handleSaveApiBase = () => {
     const next = normalizeApiBase(apiBaseDraft);
@@ -147,9 +208,13 @@ export function App() {
         const data = (await res.json()) as MobileProfile;
         setProfile(data);
       } catch {
-        setLoginError(
-          `Cannot reach API server at ${apiBase}. Make sure your phone and PC are on the same Wi-Fi and \`npm run dev:api\` is running.`,
-        );
+        const msg = `Cannot reach API server at ${apiBase}. Make sure your phone and PC are on the same Wi-Fi and \`npm run dev:api\` is running.`;
+        setLoginError(msg);
+        setFeedbackModal({
+          kind: 'error',
+          title: 'Connection Error',
+          message: msg,
+        });
       } finally {
         setLoadingProfile(false);
       }
@@ -213,7 +278,13 @@ export function App() {
         const msg = Array.isArray(body?.message)
           ? body?.message.join(', ')
           : body?.message;
-        setLoginError(msg ?? 'Invalid email or password.');
+        const errText = msg ?? 'Invalid email or password.';
+        setLoginError(errText);
+        setFeedbackModal({
+          kind: 'error',
+          title: 'Sign-In Failed',
+          message: errText,
+        });
         return;
       }
 
@@ -222,9 +293,91 @@ export function App() {
       setToken(data.accessToken);
       setPassword('');
     } catch {
-      setLoginError(
-        `Cannot reach API server at ${apiBase}. Check Wi-Fi and tap "Server URL" below if your PC IP changed.`,
-      );
+      const errText = `Cannot reach API server at ${apiBase}. Check Wi-Fi and tap "Server URL" below if your PC IP changed.`;
+      setLoginError(errText);
+      setFeedbackModal({
+        kind: 'error',
+        title: 'Connection Error',
+        message: errText,
+      });
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleMobileRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError(null);
+
+    if (!regFirstName.trim() || !regLastName.trim()) {
+      const msg = 'Please enter your first name and last name.';
+      setLoginError(msg);
+      setFeedbackModal({ kind: 'error', title: 'Missing Details', message: msg });
+      return;
+    }
+    if (!email.trim() || password.length < 6) {
+      const msg = 'Enter a valid email and a password of at least 6 characters.';
+      setLoginError(msg);
+      setFeedbackModal({ kind: 'error', title: 'Invalid Input', message: msg });
+      return;
+    }
+
+    setLoginBusy(true);
+    try {
+      const res = await fetch(`${apiBase}/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: email.trim(),
+          password,
+          firstName: regFirstName.trim(),
+          lastName: regLastName.trim(),
+          employeeCode: regEmployeeCode.trim() || undefined,
+          contactNumber: regContactNumber.trim() || undefined,
+        }),
+      });
+
+      const body = (await res.json().catch(() => null)) as {
+        registered?: boolean;
+        user?: { employeeCode?: string; email?: string };
+        message?: string | string[];
+      } | null;
+
+      if (!res.ok) {
+        const msg = Array.isArray(body?.message)
+          ? body.message.join(', ')
+          : body?.message;
+        const errText = msg ?? 'Could not register account.';
+        setLoginError(errText);
+        setFeedbackModal({
+          kind: 'error',
+          title: 'Registration Failed',
+          message: errText,
+        });
+        return;
+      }
+
+      const assignedCode = body?.user?.employeeCode ?? 'EMP';
+      const registeredEmail = body?.user?.email ?? email.trim();
+      setRegFirstName('');
+      setRegLastName('');
+      setRegEmployeeCode('');
+      setRegContactNumber('');
+      setPassword('');
+      setAuthScreenMode('login');
+      setFeedbackModal({
+        kind: 'registered',
+        employeeCode: assignedCode,
+        email: registeredEmail,
+      });
+    } catch {
+      const errText = `Cannot reach API server at ${apiBase}. Check Wi-Fi and Server URL.`;
+      setLoginError(errText);
+      setFeedbackModal({
+        kind: 'error',
+        title: 'Connection Error',
+        message: errText,
+      });
     } finally {
       setLoginBusy(false);
     }
@@ -250,10 +403,7 @@ export function App() {
 
   const approveChallengeById = async (challengeId: string) => {
     if (!token) {
-      setApprovalStatus({
-        kind: 'error',
-        text: 'Sign in to your mobile account first.',
-      });
+      showErrorModal('Not Signed In', 'Sign in to your mobile account first.');
       return;
     }
 
@@ -273,6 +423,7 @@ export function App() {
           kind: 'ok',
           text: `Matched & approved web sign-in (${challengeId.slice(0, 12)}…). Your web screen will sign in automatically.`,
         });
+        setFeedbackModal({ kind: 'web_signin', challengeId });
         setChallengeInput('');
         setQrScanPageOpen(false);
         return;
@@ -284,27 +435,33 @@ export function App() {
       const msg = Array.isArray(body?.message)
         ? body?.message.join(', ')
         : body?.message;
-      setApprovalStatus({
-        kind: 'error',
-        text: msg ?? 'QR reference code not found or expired.',
-      });
+      showErrorModal(
+        'QR Sign-In Failed',
+        msg ?? 'QR reference code not found or expired.',
+      );
     } catch {
-      setApprovalStatus({
-        kind: 'error',
-        text: `Could not connect to API server at ${apiBase}.`,
-      });
+      showErrorModal(
+        'Connection Error',
+        `Could not connect to API server at ${apiBase}.`,
+      );
     } finally {
       setApproving(false);
     }
   };
 
   const handleApproveWebsiteQr = async () => {
-    const challengeId = extractChallengeId(challengeInput);
+    const trimmed = challengeInput.trim();
+    if (trimmed.toUpperCase().startsWith('PAYLO-ATT:')) {
+      await submitAttendanceQrScan(trimmed);
+      return;
+    }
+
+    const challengeId = extractChallengeId(trimmed);
     if (!challengeId) {
-      setApprovalStatus({
-        kind: 'error',
-        text: 'Paste the reference code from the website or upload a QR image first.',
-      });
+      showErrorModal(
+        'Missing QR Code',
+        'Paste the reference code from the website or upload a QR image first.',
+      );
       return;
     }
     await approveChallengeById(challengeId);
@@ -312,10 +469,7 @@ export function App() {
 
   const submitAttendanceQrScan = async (qrPayload: string) => {
     if (!token) {
-      setApprovalStatus({
-        kind: 'error',
-        text: 'Sign in to your mobile account first.',
-      });
+      showErrorModal('Not Signed In', 'Sign in to your mobile account first.');
       return;
     }
 
@@ -338,28 +492,51 @@ export function App() {
         ignored?: boolean;
         reason?: string;
         cooldownMinutes?: number;
+        retryAfterSeconds?: number;
         action?: 'CLOCK_IN' | 'CLOCK_OUT';
-        evaluation?: { isEarlyOut?: boolean };
+        event?: { occurredAt?: string };
+        evaluation?: {
+          isEarlyOut?: boolean;
+          lateMinutes?: number;
+          workedMinutes?: number;
+        };
         message?: string | string[];
       } | null;
 
       if (res.ok && body) {
         if (body.ignored) {
+          const mins = body.cooldownMinutes ?? 3;
           setApprovalStatus({
             kind: 'ok',
-            text: `Duplicate scan ignored (within ${body.cooldownMinutes ?? 3}-minute cooldown).`,
+            text: `Duplicate scan ignored (within ${mins}-minute cooldown).`,
+          });
+          setFeedbackModal({
+            kind: 'cooldown',
+            cooldownMinutes: mins,
+            retryAfterSeconds: body.retryAfterSeconds,
           });
         } else if (body.action === 'CLOCK_IN') {
           setApprovalStatus({
             kind: 'ok',
             text: 'Time In recorded via QR scan.',
           });
-        } else {
+          setFeedbackModal({
+            kind: 'time_in',
+            occurredAt: body.event?.occurredAt ?? new Date().toISOString(),
+            lateMinutes: body.evaluation?.lateMinutes,
+          });
+        } else if (body.action === 'CLOCK_OUT') {
           setApprovalStatus({
             kind: 'ok',
             text: body.evaluation?.isEarlyOut
               ? 'Time Out recorded (flagged as early out — pending supervisor review).'
               : 'Time Out recorded via QR scan.',
+          });
+          setFeedbackModal({
+            kind: 'time_out',
+            occurredAt: body.event?.occurredAt ?? new Date().toISOString(),
+            isEarlyOut: body.evaluation?.isEarlyOut,
+            workedMinutes: body.evaluation?.workedMinutes,
           });
         }
         setChallengeInput('');
@@ -370,15 +547,15 @@ export function App() {
       const msg = Array.isArray(body?.message)
         ? body.message.join(', ')
         : body?.message;
-      setApprovalStatus({
-        kind: 'error',
-        text: msg ?? 'Attendance QR code is invalid, expired, or already used.',
-      });
+      showErrorModal(
+        'Attendance QR Rejected',
+        msg ?? 'Attendance QR code is invalid, expired, or already used.',
+      );
     } catch {
-      setApprovalStatus({
-        kind: 'error',
-        text: `Could not connect to API server at ${apiBase}.`,
-      });
+      showErrorModal(
+        'Connection Error',
+        `Could not connect to API server at ${apiBase}.`,
+      );
     } finally {
       setApproving(false);
     }
@@ -393,10 +570,10 @@ export function App() {
 
     const challengeId = extractChallengeId(trimmed);
     if (!challengeId) {
-      setApprovalStatus({
-        kind: 'error',
-        text: 'Scanned QR is not a valid Paylo code.',
-      });
+      showErrorModal(
+        'Invalid QR Code',
+        'Scanned QR is not a valid Paylo attendance or sign-in code.',
+      );
       return;
     }
     setChallengeInput(challengeId);
@@ -413,20 +590,298 @@ export function App() {
     try {
       const decoded = await decodeQrFromImageFile(file);
       if (!decoded) {
-        setApprovalStatus({
-          kind: 'error',
-          text: 'No QR code found in that image. Try cropping closer to the QR square or pasting the Reference code.',
-        });
+        showErrorModal(
+          'QR Not Detected',
+          'No QR code found in that image. Try cropping closer to the QR square or pasting the Reference code.',
+        );
         return;
       }
       handleDecodedQr(decoded);
     } catch {
-      setApprovalStatus({
-        kind: 'error',
-        text: 'Could not decode that image. Try a clear PNG/JPG screenshot or paste the Reference code.',
-      });
+      showErrorModal(
+        'Image Decode Failed',
+        'Could not decode that image. Try a clear PNG/JPG screenshot or paste the Reference code.',
+      );
     }
   };
+
+  const empCode = profile?.employee?.employeeCode ?? 'STAFF';
+  const branchName = profile?.homeBranch?.name ?? 'Main branch';
+
+  const feedbackModalElement = feedbackModal ? (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="feedback-modal-title"
+      onClick={() => setFeedbackModal(null)}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 px-5 backdrop-blur-sm"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm rounded-card border border-border bg-surface p-6 text-center text-ink shadow-2xl"
+      >
+        {feedbackModal.kind === 'error' ? (
+          <>
+            <div
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-rose-500/20 text-rose-400"
+              aria-hidden="true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-7 w-7"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            </div>
+            <h2
+              id="feedback-modal-title"
+              className="mt-4 text-xl font-extrabold text-ink"
+            >
+              {feedbackModal.title}
+            </h2>
+            <p className="mt-2 rounded-input bg-error-bg px-4 py-3 text-sm font-semibold text-error-fg">
+              {feedbackModal.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => setFeedbackModal(null)}
+              className="mt-5 h-[46px] w-full rounded-btn bg-navy px-4 text-sm font-extrabold text-white transition active:scale-[0.98]"
+            >
+              Close
+            </button>
+          </>
+        ) : feedbackModal.kind === 'cooldown' ? (
+          <>
+            <div
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/20 text-amber-400"
+              aria-hidden="true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-7 w-7"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+            </div>
+            <h2
+              id="feedback-modal-title"
+              className="mt-4 text-xl font-extrabold text-ink"
+            >
+              Duplicate Scan Ignored
+            </h2>
+            <p className="mt-2 text-sm text-muted">
+              You already scanned within the last{' '}
+              <strong>{feedbackModal.cooldownMinutes} minutes</strong>.
+              {typeof feedbackModal.retryAfterSeconds === 'number'
+                ? ` Please wait ${feedbackModal.retryAfterSeconds}s before scanning again.`
+                : ''}
+            </p>
+            <button
+              type="button"
+              onClick={() => setFeedbackModal(null)}
+              className="mt-5 h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+            >
+              OK
+            </button>
+          </>
+        ) : feedbackModal.kind === 'web_signin' ? (
+          <>
+            <div
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400"
+              aria-hidden="true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-7 w-7"
+              >
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </div>
+            <h2
+              id="feedback-modal-title"
+              className="mt-4 text-xl font-extrabold text-ink"
+            >
+              Web Sign-In Approved
+            </h2>
+            <p className="mt-1 text-sm text-muted">
+              {empCode} &bull; {branchName}
+            </p>
+            <p className="mt-3 rounded-input bg-bg px-4 py-3 text-xs leading-relaxed text-muted">
+              Your browser will sign in automatically. Note: signing in does not
+              time you in — scan the rotating <strong>Attendance QR</strong> on
+              the Time page to Time In or Time Out.
+            </p>
+            <button
+              type="button"
+              onClick={() => setFeedbackModal(null)}
+              className="mt-5 h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+            >
+              Done
+            </button>
+          </>
+        ) : feedbackModal.kind === 'registered' ? (
+          <>
+            <div
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/20 text-amber-400"
+              aria-hidden="true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-7 w-7"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+            </div>
+            <h2
+              id="feedback-modal-title"
+              className="mt-4 text-xl font-extrabold text-ink"
+            >
+              Registration Submitted
+            </h2>
+            <p className="mt-1 text-sm font-bold text-violet">
+              {feedbackModal.employeeCode} &bull; {feedbackModal.email}
+            </p>
+            <p className="mt-3 rounded-input bg-bg px-4 py-3 text-xs leading-relaxed text-muted">
+              Your account is <strong>pending Admin approval</strong>. Once an
+              administrator approves your registration on the web Admin Console,
+              you can sign in here.
+            </p>
+            <button
+              type="button"
+              onClick={() => setFeedbackModal(null)}
+              className="mt-5 h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+            >
+              Back to Sign In
+            </button>
+          </>
+        ) : (
+          <>
+            <div
+              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${
+                feedbackModal.kind === 'time_in'
+                  ? 'bg-emerald-500/20 text-emerald-400'
+                  : feedbackModal.isEarlyOut
+                    ? 'bg-amber-500/20 text-amber-400'
+                    : 'bg-violet/20 text-violet'
+              }`}
+              aria-hidden="true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-7 w-7"
+              >
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </div>
+
+            <h2
+              id="feedback-modal-title"
+              className="mt-4 text-xl font-extrabold text-ink"
+            >
+              {feedbackModal.kind === 'time_in'
+                ? 'Time In Successful'
+                : 'Time Out Successful'}
+            </h2>
+            <p className="mt-1 text-sm text-muted">
+              {empCode} &bull; {branchName}
+            </p>
+
+            <div className="mt-5 rounded-input border border-border bg-bg px-4 py-3.5">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted">
+                {feedbackModal.kind === 'time_in'
+                  ? 'Timed In At'
+                  : 'Timed Out At'}
+              </p>
+              <p className="mt-1 text-2xl font-extrabold tabular-nums text-ink">
+                {manilaTimeFormatter.format(new Date(feedbackModal.occurredAt))}
+              </p>
+              <p className="mt-0.5 text-xs text-muted">
+                {manilaDateFormatter.format(new Date(feedbackModal.occurredAt))}{' '}
+                (Asia/Manila)
+              </p>
+            </div>
+
+            {feedbackModal.kind === 'time_in' &&
+              (feedbackModal.lateMinutes ?? 0) > 0 && (
+                <p className="mt-3 rounded-input bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300">
+                  Recorded {feedbackModal.lateMinutes} min late
+                </p>
+              )}
+
+            {feedbackModal.kind === 'time_out' && (
+              <div className="mt-3 space-y-2">
+                {typeof feedbackModal.workedMinutes === 'number' &&
+                  feedbackModal.workedMinutes > 0 && (
+                    <div className="flex items-center justify-between rounded-input bg-navy px-4 py-2.5 text-white">
+                      <span className="text-xs font-semibold text-white/80">
+                        Worked duration
+                      </span>
+                      <span className="text-sm font-extrabold tabular-nums text-violet">
+                        {formatWorkedDuration(feedbackModal.workedMinutes)}
+                      </span>
+                    </div>
+                  )}
+                {feedbackModal.isEarlyOut && (
+                  <p className="rounded-input bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300">
+                    Flagged as early out — pending supervisor review
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setFeedbackModal(null)}
+                className="h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFeedbackModal(null);
+                  setActiveTab('attendance');
+                }}
+                className="h-[42px] w-full rounded-btn border border-border bg-bg px-4 text-xs font-bold text-ink transition active:scale-[0.98]"
+              >
+                View Shift Calendar
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  ) : null;
 
   // Mobile Account Sign-In Screen (fetches real per-account TOTP secret from Supabase)
   if (!token || !profile) {
@@ -450,54 +905,182 @@ export function App() {
         </div>
 
         <form
-          onSubmit={(e) => void handleMobileSignIn(e)}
-          className="mt-8 space-y-5 rounded-card bg-surface p-6 text-ink shadow-paylo"
+          onSubmit={(e) =>
+            void (authScreenMode === 'login'
+              ? handleMobileSignIn(e)
+              : handleMobileRegister(e))
+          }
+          className="mt-8 space-y-4 rounded-card bg-surface p-6 text-ink shadow-paylo"
         >
+          {/* Sign In / Register Switcher */}
+          <div className="grid grid-cols-2 rounded-input border border-border bg-bg p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAuthScreenMode('login');
+                setLoginError(null);
+              }}
+              className={`h-9 rounded-[8px] text-sm font-bold transition ${
+                authScreenMode === 'login'
+                  ? 'bg-navy text-white'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAuthScreenMode('register');
+                setEmail('');
+                setPassword('');
+                setLoginError(null);
+              }}
+              className={`h-9 rounded-[8px] text-sm font-bold transition ${
+                authScreenMode === 'register'
+                  ? 'bg-navy text-white'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              Register
+            </button>
+          </div>
+
           <div>
             <h2 className="text-xl font-extrabold text-ink">
-              Sign in to pair your device
+              {authScreenMode === 'login'
+                ? 'Sign in to pair your device'
+                : 'Register staff account'}
             </h2>
-            <p className="mt-1 text-base text-muted">
-              Sign in once to load your account&apos;s refreshing 6-digit OTP
-              and approve website QR logins.
+            <p className="mt-1 text-sm text-muted">
+              {authScreenMode === 'login'
+                ? "Sign in once to load your account's refreshing 6-digit OTP and scan Attendance QR codes."
+                : 'Submit your details for Admin approval. Once approved, sign in to use QR attendance.'}
             </p>
           </div>
+
+          {authScreenMode === 'register' && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="reg-first-name"
+                  className="block text-sm font-bold text-ink"
+                >
+                  First name
+                </label>
+                <input
+                  id="reg-first-name"
+                  type="text"
+                  required
+                  value={regFirstName}
+                  onChange={(e) => setRegFirstName(e.target.value)}
+                  placeholder="Juan"
+                  className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="reg-last-name"
+                  className="block text-sm font-bold text-ink"
+                >
+                  Last name
+                </label>
+                <input
+                  id="reg-last-name"
+                  type="text"
+                  required
+                  value={regLastName}
+                  onChange={(e) => setRegLastName(e.target.value)}
+                  placeholder="Dela Cruz"
+                  className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
 
           <div>
             <label
               htmlFor="mobile-email"
-              className="block text-base font-bold text-ink"
+              className="block text-sm font-bold text-ink"
             >
               Staff email
             </label>
             <input
               id="mobile-email"
               type="email"
+              required
               autoCapitalize="none"
               autoCorrect="off"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="owner@paylo.ph"
-              className="mt-1.5 h-[48px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
+              placeholder={
+                authScreenMode === 'login'
+                  ? 'owner@paylo.ph'
+                  : 'you@paylo.ph'
+              }
+              className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
             />
           </div>
 
           <div>
             <label
               htmlFor="mobile-password"
-              className="block text-base font-bold text-ink"
+              className="block text-sm font-bold text-ink"
             >
               Password
             </label>
             <input
               id="mobile-password"
               type="password"
+              required
+              minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter your account password"
-              className="mt-1.5 h-[48px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
+              placeholder={
+                authScreenMode === 'login'
+                  ? 'Enter your account password'
+                  : 'Create password (min 6 chars)'
+              }
+              className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
             />
           </div>
+
+          {authScreenMode === 'register' && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="reg-emp-code"
+                  className="block text-sm font-bold text-ink"
+                >
+                  Employee code (opt)
+                </label>
+                <input
+                  id="reg-emp-code"
+                  type="text"
+                  value={regEmployeeCode}
+                  onChange={(e) => setRegEmployeeCode(e.target.value)}
+                  placeholder="Auto (EMP-XXXX)"
+                  className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink focus:border-royal focus:bg-surface focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="reg-contact"
+                  className="block text-sm font-bold text-ink"
+                >
+                  Phone (optional)
+                </label>
+                <input
+                  id="reg-contact"
+                  type="tel"
+                  value={regContactNumber}
+                  onChange={(e) => setRegContactNumber(e.target.value)}
+                  placeholder="0917..."
+                  className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink focus:border-royal focus:bg-surface focus:outline-none"
+                />
+              </div>
+            </div>
+          )}
 
           {loginError && (
             <p
@@ -514,15 +1097,21 @@ export function App() {
             className="h-[50px] w-full rounded-btn bg-violet px-5 text-base font-extrabold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
           >
             {loginBusy || loadingProfile
-              ? 'Loading account...'
-              : 'Sign in to mobile app'}
+              ? authScreenMode === 'login'
+                ? 'Loading account...'
+                : 'Submitting registration...'
+              : authScreenMode === 'login'
+                ? 'Sign in to mobile app'
+                : 'Register account'}
           </button>
 
-          <p className="text-sm text-muted">
-            Test account: <strong>test@paylo.ph</strong> /{' '}
-            <strong>TestPaylo123!</strong> (or <strong>owner@paylo.ph</strong> /{' '}
-            <strong>PayloOwner123!</strong>)
-          </p>
+          {authScreenMode === 'login' && (
+            <p className="text-sm text-muted">
+              Test account: <strong>test@paylo.ph</strong> /{' '}
+              <strong>TestPaylo123!</strong> (or <strong>owner@paylo.ph</strong>{' '}
+              / <strong>PayloOwner123!</strong>)
+            </p>
+          )}
 
           <div className="border-t border-border pt-3">
             <div className="flex items-center justify-between gap-2 text-xs text-muted">
@@ -555,27 +1144,29 @@ export function App() {
             )}
           </div>
         </form>
+        {feedbackModalElement}
       </div>
     );
   }
 
   const progressPercent = Math.round((secondsLeft / 30) * 100);
-  const empCode = profile.employee?.employeeCode ?? 'STAFF';
-  const branchName = profile.homeBranch?.name ?? 'Main branch';
 
   // Dedicated Full-Screen QR Scanning Page opened by the bottom-center circle button
   if (qrScanPageOpen) {
     return (
-      <QrScannerPanel
-        onClose={() => setQrScanPageOpen(false)}
-        onDecoded={handleDecodedQr}
-        onError={(text) => setApprovalStatus({ kind: 'error', text })}
-        challengeInput={challengeInput}
-        onChallengeInputChange={setChallengeInput}
-        onApproveManual={() => void handleApproveWebsiteQr()}
-        approving={approving}
-        approvalStatus={approvalStatus}
-      />
+      <>
+        <QrScannerPanel
+          onClose={() => setQrScanPageOpen(false)}
+          onDecoded={handleDecodedQr}
+          onError={(text) => showErrorModal('Scanner Error', text)}
+          challengeInput={challengeInput}
+          onChallengeInputChange={setChallengeInput}
+          onApproveManual={() => void handleApproveWebsiteQr()}
+          approving={approving}
+          approvalStatus={approvalStatus}
+        />
+        {feedbackModalElement}
+      </>
     );
   }
 
@@ -914,6 +1505,8 @@ export function App() {
           );
         })}
       </nav>
+
+      {feedbackModalElement}
     </div>
   );
 }

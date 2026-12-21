@@ -1,9 +1,12 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ApprovalStatus, EmploymentStatus, RoleCode } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -13,10 +16,12 @@ import {
   verifySecret,
 } from './crypto.util';
 import {
+  AdminPinLoginDto,
   ConfirmTotpDto,
   CreateQrChallengeDto,
   LoginDto,
   PinLoginDto,
+  RegisterMobileAccountDto,
   SetClockPinDto,
 } from './dto/auth.dto';
 import { QrChallengeService } from './qr-challenge.service';
@@ -40,6 +45,132 @@ export class AuthService {
 
   private getJwtSecret(): string {
     return process.env.JWT_SECRET ?? 'dev-only-change-jwt-secret';
+  }
+
+  /**
+   * Mobile Staff Self-Registration.
+   * Creates a User + Employee in PENDING status (isActive = false) until an Admin approves it.
+   */
+  async registerMobileAccount(dto: RegisterMobileAccountDto) {
+    const email = dto.email.toLowerCase().trim();
+    const firstName = dto.firstName.trim();
+    const lastName = dto.lastName.trim();
+    if (!firstName || !lastName) {
+      throw new BadRequestException('First name and last name are required.');
+    }
+
+    const existingEmail = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
+    });
+    if (existingEmail) {
+      throw new ConflictException('An account with this email already exists.');
+    }
+
+    const [employeeRole, defaultBranch] = await Promise.all([
+      this.prisma.role.findUnique({ where: { code: RoleCode.EMPLOYEE } }),
+      this.prisma.branch.findFirst({
+        where: { isActive: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+
+    if (!employeeRole) {
+      throw new NotFoundException('Employee role is not configured yet.');
+    }
+    if (!defaultBranch) {
+      throw new NotFoundException('No active branch is configured yet.');
+    }
+
+    let employeeCode = dto.employeeCode?.trim().toUpperCase();
+    if (employeeCode) {
+      const existingEmp = await this.prisma.employee.findUnique({
+        where: { employeeCode },
+        select: { id: true },
+      });
+      if (existingEmp) {
+        throw new ConflictException(
+          `Employee code "${employeeCode}" is already taken.`,
+        );
+      }
+    } else {
+      // Auto-generate a unique EMP-XXXX code
+      for (let i = 0; i < 10; i++) {
+        const candidate = `EMP-${Math.floor(1000 + Math.random() * 9000)}`;
+        const exists = await this.prisma.employee.findUnique({
+          where: { employeeCode: candidate },
+          select: { id: true },
+        });
+        if (!exists) {
+          employeeCode = candidate;
+          break;
+        }
+      }
+      employeeCode = employeeCode ?? `EMP-${Date.now().toString().slice(-5)}`;
+    }
+
+    const passwordHash = await hashSecret(dto.password);
+    const totpSecret = generateTotpSecret();
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          totpSecret,
+          totpEnabled: true,
+          roleId: employeeRole.id,
+          homeBranchId: defaultBranch.id,
+          isActive: false,
+          registrationStatus: ApprovalStatus.PENDING,
+        },
+      });
+
+      const employee = await tx.employee.create({
+        data: {
+          userId: user.id,
+          homeBranchId: defaultBranch.id,
+          employeeCode,
+          firstName,
+          lastName,
+          contactNumber: dto.contactNumber?.trim() || null,
+          hireDate: new Date(),
+          employmentStatus: EmploymentStatus.PROBATIONARY,
+          employmentClassification: 'REGULAR',
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          action: 'MOBILE_ACCOUNT_REGISTERED',
+          entityType: 'User',
+          entityId: user.id,
+          newValue: {
+            email,
+            employeeCode,
+            firstName,
+            lastName,
+            registrationStatus: ApprovalStatus.PENDING,
+          },
+        },
+      });
+
+      return { user, employee };
+    });
+
+    return {
+      registered: true,
+      registrationStatus: ApprovalStatus.PENDING,
+      message:
+        'Registration submitted! Please wait for an administrator to approve your account before signing in.',
+      user: {
+        id: created.user.id,
+        email: created.user.email,
+        employeeCode: created.employee.employeeCode,
+        fullName: `${created.employee.firstName} ${created.employee.lastName}`,
+      },
+    };
   }
 
   /**
@@ -88,8 +219,24 @@ export class AuthService {
           },
         });
 
-    if (!user || !user.isActive) {
+    if (!user) {
       throw new UnauthorizedException('Invalid credentials.');
+    }
+
+    if (user.registrationStatus === ApprovalStatus.PENDING) {
+      throw new UnauthorizedException(
+        'Your account registration is pending admin approval.',
+      );
+    }
+
+    if (user.registrationStatus === ApprovalStatus.REJECTED) {
+      throw new UnauthorizedException(
+        'Your account registration was rejected by an administrator.',
+      );
+    }
+
+    if (!user.isActive) {
+      throw new UnauthorizedException('Your account is inactive or disabled.');
     }
 
     const providedTotp = parsedQr?.totpCode ?? dto.totpCode;
@@ -213,6 +360,57 @@ export class AuthService {
     await this.prisma.user.update({
       where: { id: user.id },
       data: { lastTotpStep: matchedStep },
+    });
+
+    return this.issueSession(
+      user.id,
+      user.email,
+      user.role.code,
+      user.homeBranchId,
+      {
+        id: employee.id,
+        employeeCode: employee.employeeCode,
+        firstName: employee.firstName,
+        lastName: employee.lastName,
+      },
+    );
+  }
+
+  /**
+   * Web Admin Console Sign-In using Admin Code (e.g., ADM-001) + static PIN (e.g., 102030).
+   * Restricted to OWNER, PAYROLL_OFFICER, ACCOUNTANT, and BRANCH_MANAGER roles.
+   * Decoupled from attendance: never creates or modifies attendance records.
+   */
+  async adminPinLogin(dto: AdminPinLoginDto) {
+    const code = dto.adminCode.trim().toUpperCase();
+    const employee = await this.prisma.employee.findUnique({
+      where: { employeeCode: code },
+      include: {
+        user: {
+          include: { role: true },
+        },
+      },
+    });
+
+    if (!employee?.user || !employee.user.isActive) {
+      throw new UnauthorizedException('Invalid admin code or PIN.');
+    }
+
+    const user = employee.user;
+    if (user.role.code === 'EMPLOYEE') {
+      throw new ForbiddenException(
+        'This account does not have Admin Console privileges.',
+      );
+    }
+
+    await this.verifyClockCredential(user.id, dto.pin.trim(), 'PIN');
+
+    await this.auditService.log({
+      userId: user.id,
+      action: 'ADMIN_CONSOLE_LOGIN',
+      entityType: 'User',
+      entityId: user.id,
+      newValue: { adminCode: employee.employeeCode, role: user.role.code },
     });
 
     return this.issueSession(

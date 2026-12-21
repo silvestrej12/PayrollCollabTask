@@ -135,8 +135,47 @@ async function main() {
     },
   });
 
+  // Dedicated Web Admin Console account (ADM-001 / PIN 102030)
+  const adminPasswordHash = await hashSecret('PayloAdmin123!');
+  const adminClockPinHash = await hashSecret('102030');
+
+  const adminUser = await prisma.user.upsert({
+    where: { email: 'admin@paylo.ph' },
+    update: {
+      clockPinHash: adminClockPinHash,
+      roleId: ownerRole.id,
+      isActive: true,
+    },
+    create: {
+      email: 'admin@paylo.ph',
+      passwordHash: adminPasswordHash,
+      clockPinHash: adminClockPinHash,
+      totpSecret: 'MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U',
+      totpEnabled: true,
+      roleId: ownerRole.id,
+      homeBranchId: mainBranch.id,
+    },
+  });
+
+  await prisma.employee.upsert({
+    where: { employeeCode: 'ADM-001' },
+    update: {
+      userId: adminUser.id,
+      homeBranchId: mainBranch.id,
+    },
+    create: {
+      employeeCode: 'ADM-001',
+      userId: adminUser.id,
+      homeBranchId: mainBranch.id,
+      firstName: 'System',
+      lastName: 'Administrator',
+      hireDate: new Date('2026-01-01'),
+      employmentClassification: 'REGULAR',
+    },
+  });
+
   console.log(
-    'Seed complete: EMP-001 (owner@paylo.ph) & EMP-TEST (test@paylo.ph) ready in Supabase.',
+    'Seed complete: EMP-001 (owner@paylo.ph), EMP-TEST (test@paylo.ph), & ADM-001 (admin@paylo.ph, PIN 102030) ready in Supabase.',
   );
 }
 

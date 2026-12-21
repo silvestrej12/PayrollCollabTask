@@ -137,6 +137,66 @@ export class ExceptionReportQueryDto {
   branchId?: string;
 }
 
+export class AdminAttendanceRecordsQueryDto {
+  @IsOptional()
+  @IsDateString()
+  from?: string;
+
+  @IsOptional()
+  @IsDateString()
+  to?: string;
+
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @IsOptional()
+  @IsString()
+  branchId?: string;
+
+  @IsOptional()
+  @IsString()
+  employeeCode?: string;
+}
+
+export class AdminOverrideAttendanceDto {
+  @IsString()
+  @IsNotEmpty()
+  employeeId: string;
+
+  @IsDateString()
+  workDate: string;
+
+  /**
+   * Local HH:mm (e.g. "08:00") or ISO timestamp. Pass null to clear.
+   */
+  @IsOptional()
+  @IsString()
+  timeIn?: string | null;
+
+  /**
+   * Local HH:mm (e.g. "17:00") or ISO timestamp. Pass null or empty string to clear Time Out.
+   */
+  @IsOptional()
+  @IsString()
+  timeOut?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(720)
+  approvedOvertimeMinutes?: number;
+
+  @IsOptional()
+  @IsString()
+  statusOverride?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
 export class ReopenAttendancePeriodDto {
   @IsString()
   @IsNotEmpty()

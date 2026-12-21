@@ -207,6 +207,7 @@ model User {
   homeBranchId       String?
   homeBranch         Branch?              @relation(fields: [homeBranchId], references: [id])
   isActive           Boolean              @default(true)
+  registrationStatus ApprovalStatus       @default(APPROVED)
   employee           Employee?
   auditLogs          AuditLog[]
   approvals          AttendanceApproval[] @relation("AttendanceApprover")

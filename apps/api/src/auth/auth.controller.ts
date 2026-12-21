@@ -12,10 +12,12 @@ import type { Request } from 'express';
 import { AuthenticatedUser } from '../common/guards/roles.guard';
 import { AuthService } from './auth.service';
 import {
+  AdminPinLoginDto,
   ConfirmTotpDto,
   CreateQrChallengeDto,
   LoginDto,
   PinLoginDto,
+  RegisterMobileAccountDto,
   SetClockPinDto,
 } from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -33,6 +35,14 @@ export class AuthController {
       throw new UnauthorizedException('Authentication required.');
     }
     return req.user;
+  }
+
+  /**
+   * Mobile Self-Registration: creates a PENDING staff account that requires Admin approval.
+   */
+  @Post('register')
+  register(@Body() dto: RegisterMobileAccountDto) {
+    return this.authService.registerMobileAccount(dto);
   }
 
   /**
@@ -56,6 +66,15 @@ export class AuthController {
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });
+  }
+
+  /**
+   * Web Admin Console Sign-In using Admin Code (e.g., ADM-001) + static 6-digit PIN (e.g., 102030).
+   * Restricted to administrative / supervisor roles; decoupled from attendance.
+   */
+  @Post('admin-pin-login')
+  adminPinLogin(@Body() dto: AdminPinLoginDto) {
+    return this.authService.adminPinLogin(dto);
   }
 
   /**

@@ -17,6 +17,8 @@ import { BranchScopeGuard } from '../common/guards/branch-scope.guard';
 import { AuthenticatedUser, RolesGuard } from '../common/guards/roles.guard';
 import { AttendanceService } from './attendance.service';
 import {
+  AdminAttendanceRecordsQueryDto,
+  AdminOverrideAttendanceDto,
   ApproveAttendanceRecordDto,
   ClockActionDto,
   CreateAttendanceCorrectionDto,
@@ -42,6 +44,23 @@ export class AttendanceController {
       throw new UnauthorizedException('Authentication required.');
     }
     return req.user;
+  }
+
+  /**
+   * Public kiosk endpoint for the landing screen to display a rotating, single-use
+   * HMAC-signed Attendance QR (`PAYLO-ATT:...`). Scanning still requires mobile JWT auth.
+   */
+  @Post('kiosk-qr')
+  generateKioskQr(@Body() dto: GenerateAttendanceQrDto) {
+    return this.attendanceService.generateAttendanceQrToken(dto);
+  }
+
+  /**
+   * Lightweight status poll so the landing screen rotates immediately after a scan.
+   */
+  @Get('kiosk-qr/:tokenId')
+  getKioskQrStatus(@Param('tokenId') tokenId: string) {
+    return this.attendanceService.getAttendanceQrTokenStatus(tokenId);
   }
 
   /**
@@ -182,6 +201,73 @@ export class AttendanceController {
   ) {
     const user = this.requireUser(req);
     return this.attendanceService.approveAttendanceRecord(user, id, dto);
+  }
+
+  /**
+   * Admin: list active staff and their live today Time In / Time Out status.
+   */
+  @Get('admin/active-staff')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
+  @Roles(Role.OWNER, Role.PAYROLL_OFFICER, Role.BRANCH_MANAGER, Role.ACCOUNTANT)
+  getAdminActiveStaff(
+    @Req() req: AuthenticatedRequest,
+    @Query('branchId') branchId?: string,
+  ) {
+    const user = this.requireUser(req);
+    return this.attendanceService.getAdminActiveStaff(user, branchId);
+  }
+
+  /**
+   * Admin: inspect Time In / Time Out records across staff.
+   */
+  @Get('admin/records')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
+  @Roles(Role.OWNER, Role.PAYROLL_OFFICER, Role.BRANCH_MANAGER, Role.ACCOUNTANT)
+  getAdminRecords(
+    @Req() req: AuthenticatedRequest,
+    @Query() query: AdminAttendanceRecordsQueryDto,
+  ) {
+    const user = this.requireUser(req);
+    return this.attendanceService.getAdminAttendanceRecords(user, query);
+  }
+
+  /**
+   * Admin: list correction requests for review.
+   */
+  @Get('admin/corrections')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
+  @Roles(Role.OWNER, Role.PAYROLL_OFFICER, Role.BRANCH_MANAGER, Role.ACCOUNTANT)
+  getAdminCorrections(
+    @Req() req: AuthenticatedRequest,
+    @Query('status') status?: string,
+  ) {
+    const user = this.requireUser(req);
+    return this.attendanceService.getAdminCorrections(user, status);
+  }
+
+  /**
+   * Admin: list payroll periods and their attendance lock state.
+   */
+  @Get('admin/periods')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.OWNER, Role.PAYROLL_OFFICER, Role.BRANCH_MANAGER, Role.ACCOUNTANT)
+  getAdminPeriods(@Req() req: AuthenticatedRequest) {
+    const user = this.requireUser(req);
+    return this.attendanceService.getAdminPayrollPeriods(user);
+  }
+
+  /**
+   * Admin: manipulate/override a specific staff member's Time In / Time Out for testing or adjustments.
+   */
+  @Post('admin/records/override')
+  @UseGuards(JwtAuthGuard, RolesGuard, BranchScopeGuard)
+  @Roles(Role.OWNER, Role.PAYROLL_OFFICER, Role.BRANCH_MANAGER)
+  adminOverrideAttendance(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: AdminOverrideAttendanceDto,
+  ) {
+    const user = this.requireUser(req);
+    return this.attendanceService.adminOverrideAttendanceTime(user, dto);
   }
 
   /**

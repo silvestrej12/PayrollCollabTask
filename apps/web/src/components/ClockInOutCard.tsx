@@ -1,6 +1,6 @@
 import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useState } from 'react';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { AttendanceLogItem, StaffRole } from '../types/auth';
 
 export interface SignedInSession {
@@ -17,10 +17,10 @@ interface SignInPageProps {
 }
 
 interface QrChallengeState {
-  challengeId: string;
+  tokenId: string;
   qrPayload: string;
   expiresAt: number;
-  source: 'supabase' | 'local-demo';
+  source: 'api' | 'local-demo';
 }
 
 const API_BASE =
@@ -44,32 +44,30 @@ const manilaDateFormatter = new Intl.DateTimeFormat('en-PH', {
   day: 'numeric',
 });
 
-function createFallbackChallenge(
-  _autoClockIn: boolean,
-  durationSeconds: number,
-): QrChallengeState {
-  const challengeId = crypto.randomUUID().replace(/-/g, '');
+function createFallbackChallenge(durationSeconds: number): QrChallengeState {
+  const tokenId = crypto.randomUUID().replace(/-/g, '');
   const expiresAt = Date.now() + durationSeconds * 1000;
   return {
-    challengeId,
+    tokenId,
     expiresAt,
     source: 'local-demo',
-    qrPayload: `PAYLO:${challengeId}`,
+    qrPayload: `PAYLO-ATT:${tokenId}:${Math.floor(expiresAt / 1000)}:offline`,
   };
 }
 
 export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
   const [now, setNow] = useState(() => new Date());
-  const [viewOnlyOffShift, setViewOnlyOffShift] = useState(false);
+  const [signInMode, setSignInMode] = useState<'staff' | 'admin'>('staff');
   const [employeeCode, setEmployeeCode] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [copiedChallenge, setCopiedChallenge] = useState(false);
+  const [justScanned, setJustScanned] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [qrDuration, setQrDuration] = useState<QrDurationSeconds>(60);
   const [qrChallenge, setQrChallenge] = useState<QrChallengeState>(() =>
-    createFallbackChallenge(true, 60),
+    createFallbackChallenge(60),
   );
   const [secondsLeft, setSecondsLeft] = useState<number>(60);
 
@@ -92,38 +90,35 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
     [onSignedIn],
   );
 
-  const requestNewQrChallenge = useCallback(
-    async (offShift: boolean, durationSeconds: number) => {
+  const requestNewAttendanceQr = useCallback(
+    async (durationSeconds: number) => {
       try {
-        const res = await fetch(`${API_BASE}/auth/qr-challenge`, {
+        const res = await fetch(`${API_BASE}/attendance/kiosk-qr`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            autoClockIn: false,
-            ttlSeconds: durationSeconds,
-          }),
+          body: JSON.stringify({ ttlSeconds: durationSeconds }),
         });
 
         if (!res.ok) {
-          throw new Error('Backend QR endpoint unavailable');
+          throw new Error('Backend Attendance QR endpoint unavailable');
         }
 
         const data = (await res.json()) as {
-          challengeId: string;
+          tokenId: string;
           qrPayload: string;
           expiresAt: string;
           ttlSeconds?: number;
         };
 
         setQrChallenge({
-          challengeId: data.challengeId,
+          tokenId: data.tokenId,
           qrPayload: data.qrPayload,
           expiresAt: new Date(data.expiresAt).getTime(),
-          source: 'supabase',
+          source: 'api',
         });
         setSecondsLeft(data.ttlSeconds ?? durationSeconds);
       } catch {
-        setQrChallenge(createFallbackChallenge(!offShift, durationSeconds));
+        setQrChallenge(createFallbackChallenge(durationSeconds));
         setSecondsLeft(durationSeconds);
       }
     },
@@ -131,26 +126,26 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
   );
 
   useEffect(() => {
-    void requestNewQrChallenge(viewOnlyOffShift, qrDuration);
-  }, [viewOnlyOffShift, qrDuration, requestNewQrChallenge]);
+    void requestNewAttendanceQr(qrDuration);
+  }, [qrDuration, requestNewAttendanceQr]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNow(new Date());
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          void requestNewQrChallenge(viewOnlyOffShift, qrDuration);
+          void requestNewAttendanceQr(qrDuration);
           return qrDuration;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [viewOnlyOffShift, qrDuration, requestNewQrChallenge]);
+  }, [qrDuration, requestNewAttendanceQr]);
 
-  // Listen for instant Supabase Realtime approval + polling fallback
+  // Rotate immediately when a staff member scans the Attendance QR on their mobile app
   useEffect(() => {
-    if (qrChallenge.source !== 'supabase') {
+    if (qrChallenge.source !== 'api') {
       return;
     }
 
@@ -159,34 +154,18 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
     const pollOnce = async () => {
       try {
         const res = await fetch(
-          `${API_BASE}/auth/qr-challenge/${qrChallenge.challengeId}`,
+          `${API_BASE}/attendance/kiosk-qr/${qrChallenge.tokenId}`,
         );
         if (!res.ok || cancelled) return;
         const data = (await res.json()) as {
-          status: 'PENDING' | 'APPROVED' | 'EXPIRED';
-          accessToken?: string;
-          user?: {
-            email?: string;
-            role?: StaffRole;
-            employee?: { employeeCode?: string };
-          };
-          attendance?: {
-            isTimedIn?: boolean;
-            timeIn?: string | null;
-          };
+          status: 'ACTIVE' | 'CONSUMED' | 'EXPIRED';
+          consumed: boolean;
         };
 
-        if (data.status === 'APPROVED' && !cancelled) {
-          completeSignIn(
-            data.accessToken ?? null,
-            data.user?.employee?.employeeCode ?? 'STAFF',
-            Boolean(data.attendance?.isTimedIn),
-            {
-              email: data.user?.email,
-              role: data.user?.role,
-              timeIn: data.attendance?.timeIn ?? null,
-            },
-          );
+        if (data.consumed && !cancelled) {
+          setJustScanned(true);
+          window.setTimeout(() => setJustScanned(false), 3000);
+          void requestNewAttendanceQr(qrDuration);
         }
       } catch {
         // Ignore transient network errors while polling
@@ -195,69 +174,63 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
 
     const pollTimer = window.setInterval(() => {
       void pollOnce();
-    }, 1500);
-
-    const channel = supabase
-      ? supabase
-          .channel(`qr-challenge-${qrChallenge.challengeId}`)
-          .on(
-            'postgres_changes',
-            {
-              event: 'UPDATE',
-              schema: 'public',
-              table: 'qr_login_challenges',
-              filter: `challengeId=eq.${qrChallenge.challengeId}`,
-            },
-            (payload) => {
-              const nextStatus = (payload.new as { status?: string })?.status;
-              if (nextStatus === 'APPROVED') {
-                void pollOnce();
-              }
-            },
-          )
-          .subscribe()
-      : null;
+    }, 2000);
 
     return () => {
       cancelled = true;
       window.clearInterval(pollTimer);
-      if (channel && supabase) {
-        void supabase.removeChannel(channel);
-      }
     };
-  }, [
-    qrChallenge.challengeId,
-    qrChallenge.source,
-    viewOnlyOffShift,
-    completeSignIn,
-  ]);
+  }, [qrChallenge.tokenId, qrChallenge.source, qrDuration, requestNewAttendanceQr]);
 
   const handlePinSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
     if (!employeeCode.trim()) {
-      setError('Please enter your employee code (e.g. EMP-001).');
+      setError(
+        signInMode === 'admin'
+          ? 'Please enter your Admin code (e.g. ADM-001).'
+          : 'Please enter your employee code (e.g. EMP-001).',
+      );
       return;
     }
 
-    if (!/^\d{6}$/.test(totpCode.trim())) {
+    if (
+      signInMode === 'admin'
+        ? !/^\d{4,6}$/.test(totpCode.trim())
+        : !/^\d{6}$/.test(totpCode.trim())
+    ) {
       setError(
-        'Please enter the 6-digit refreshing PIN shown in your mobile companion app.',
+        signInMode === 'admin'
+          ? 'Please enter your 4–6 digit Admin PIN (e.g. 102030).'
+          : 'Please enter the 6-digit refreshing PIN shown in your mobile companion app.',
       );
       return;
     }
 
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE}/auth/pin-login`, {
+      const endpoint =
+        signInMode === 'admin'
+          ? `${API_BASE}/auth/admin-pin-login`
+          : `${API_BASE}/auth/pin-login`;
+
+      const payload =
+        signInMode === 'admin'
+          ? {
+              adminCode: employeeCode.trim(),
+              pin: totpCode.trim(),
+            }
+          : {
+              employeeCode: employeeCode.trim(),
+              totpCode: totpCode.trim(),
+              autoClockIn: false,
+            };
+
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employeeCode: employeeCode.trim(),
-          totpCode: totpCode.trim(),
-          autoClockIn: false,
-        }),
+        body: JSON.stringify(payload),
       });
 
       if (res.ok) {
@@ -354,35 +327,43 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
 
           <div className="mt-10 flex w-full max-w-sm flex-col items-center rounded-card bg-surface p-7 text-ink shadow-paylo">
             <p className="text-base font-bold text-ink">
-              Scan with mobile app to sign in
+              Scan with mobile app to Time In / Time Out
             </p>
+            <p className="mt-1 text-xs text-muted">
+              1st scan of the day = Time In &middot; 2nd scan = Time Out
+            </p>
+            {justScanned && (
+              <p className="mt-3 w-full rounded-input bg-paid-bg px-3 py-2 text-xs font-bold text-paid-fg">
+                Attendance QR scanned! Generated fresh code.
+              </p>
+            )}
             <div className="mt-4 rounded-xl bg-white p-2">
               <QRCodeSVG
                 value={qrChallenge.qrPayload}
                 size={240}
-                level="L"
+                level="M"
                 marginSize={4}
                 bgColor="#FFFFFF"
                 fgColor="#000000"
               />
             </div>
 
-            {/* Reference Code (Challenge ID) with 1-click Copy */}
+            {/* Attendance QR Payload with 1-click Copy */}
             <div className="mt-4 flex w-full items-center justify-between gap-2 rounded-input border border-border bg-bg px-3.5 py-2.5 text-left">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-muted">
-                  Reference code (
-                  {qrChallenge.source === 'supabase' ? 'Supabase' : 'Demo'})
+                  Attendance QR (
+                  {qrChallenge.source === 'api' ? 'Live' : 'Offline'})
                 </p>
                 <p className="truncate font-mono text-sm font-bold text-ink">
-                  {qrChallenge.challengeId}
+                  {qrChallenge.qrPayload}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => {
                   void navigator.clipboard
-                    .writeText(qrChallenge.challengeId)
+                    .writeText(qrChallenge.qrPayload)
                     .then(() => {
                       setCopiedChallenge(true);
                       window.setTimeout(() => setCopiedChallenge(false), 1500);
@@ -409,9 +390,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
               </span>
               <button
                 type="button"
-                onClick={() =>
-                  void requestNewQrChallenge(viewOnlyOffShift, qrDuration)
-                }
+                onClick={() => void requestNewAttendanceQr(qrDuration)}
                 className="font-bold text-royal underline-offset-4 hover:underline"
               >
                 Refresh now
@@ -455,16 +434,53 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
       {/* Right Half: Full-Height Spacious Refreshing PIN Sign-In Form */}
       <section className="flex flex-col justify-center bg-surface px-8 py-12 sm:px-14 lg:px-20 lg:py-16">
         <div className="mx-auto w-full max-w-xl">
+          <div className="mb-5 inline-flex rounded-input border border-border bg-bg p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSignInMode('staff');
+                setError(null);
+              }}
+              className={`rounded-[8px] px-4 py-2 text-sm font-bold transition ${
+                signInMode === 'staff'
+                  ? 'bg-navy text-white'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              Staff Sign-In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSignInMode('admin');
+                setEmployeeCode('ADM-001');
+                setTotpCode('');
+                setError(null);
+              }}
+              className={`rounded-[8px] px-4 py-2 text-sm font-bold transition ${
+                signInMode === 'admin'
+                  ? 'bg-navy text-white'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              Admin Portal (PIN)
+            </button>
+          </div>
+
           <p className="text-base font-bold text-royal">
-            Passwordless staff sign-in
+            {signInMode === 'admin'
+              ? 'Admin Console Sign-In'
+              : 'Passwordless staff sign-in'}
           </p>
           <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">
-            Sign in to Paylo
+            {signInMode === 'admin'
+              ? 'Sign in to Admin Portal'
+              : 'Sign in to Paylo'}
           </h1>
           <p className="mt-3 text-lg leading-relaxed text-muted">
-            No email or password needed. Scan the QR code on the left with your
-            Paylo mobile app, or enter your employee code and 6-digit refreshing
-            PIN below.
+            {signInMode === 'admin'
+              ? 'Enter your Admin code (e.g. ADM-001) and static Admin PIN to manage active staff, attendance records, and custom policies.'
+              : 'No email or password needed. Scan the QR code on the left with your Paylo mobile app, or enter your employee code and 6-digit refreshing PIN below.'}
           </p>
 
           <form
@@ -476,7 +492,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
                 htmlFor="staff-emp-code"
                 className="block text-base font-bold text-ink"
               >
-                Employee code
+                {signInMode === 'admin' ? 'Admin code' : 'Employee code'}
               </label>
               <input
                 id="staff-emp-code"
@@ -484,7 +500,9 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
                 autoComplete="username"
                 value={employeeCode}
                 onChange={(e) => setEmployeeCode(e.target.value)}
-                placeholder="e.g. EMP-001"
+                placeholder={
+                  signInMode === 'admin' ? 'e.g. ADM-001' : 'e.g. EMP-001'
+                }
                 className="mt-2 w-full rounded-input border border-border bg-bg px-4 py-3.5 text-lg text-ink placeholder:text-muted/70 focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
               />
             </div>
@@ -494,35 +512,27 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
                 htmlFor="refreshing-pin"
                 className="block text-base font-bold text-ink"
               >
-                6-digit refreshing PIN (from mobile app)
+                {signInMode === 'admin'
+                  ? 'Admin PIN'
+                  : '6-digit refreshing PIN (from mobile app)'}
               </label>
               <input
                 id="refreshing-pin"
-                type="text"
+                type={signInMode === 'admin' ? 'password' : 'text'}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 maxLength={6}
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value)}
-                placeholder="000000"
+                placeholder={signInMode === 'admin' ? '102030' : '000000'}
                 className="mt-2 w-full rounded-input border border-border bg-bg px-4 py-4 text-2xl font-bold tabular-nums tracking-[0.35em] text-ink placeholder:tracking-[0.35em] placeholder:text-muted/60 focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
               />
               <p className="mt-2 text-base text-muted">
-                Codes rotate every 30 seconds and are single-use per account.
+                {signInMode === 'admin'
+                  ? 'Uses your configured Admin PIN (default seed: ADM-001 / 102030).'
+                  : 'Codes rotate every 30 seconds and are single-use per account.'}
               </p>
             </div>
-
-            <label className="flex cursor-pointer items-center gap-3 rounded-input border border-border bg-bg px-4 py-3.5 text-base font-semibold text-ink">
-              <input
-                type="checkbox"
-                checked={viewOnlyOffShift}
-                onChange={(e) => {
-                  setViewOnlyOffShift(e.target.checked);
-                }}
-                className="h-5 w-5 rounded border-border text-royal focus:ring-royal"
-              />
-              Off-shift view only (sign in without clocking in)
-            </label>
 
             {error && (
               <div

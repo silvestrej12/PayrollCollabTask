@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
+import { hashSecret } from '../auth/crypto.util';
 import { QrChallengeService } from '../auth/qr-challenge.service';
 import { Role } from '../common/enums/role.enum';
 import { PrismaService } from '../prisma/prisma.service';
@@ -602,5 +603,114 @@ describe('AttendanceService & Decoupled Auth Flow', () => {
       reason: 'Late OT filing after HR reopen',
     });
     expect(postReopen.status).toBe(ApprovalStatus.PENDING);
+  });
+
+  it('authenticates ADM-001 with PIN 102030 and lists active staff & records for Admin Console', async () => {
+    const { state, attendanceService } = createHarness();
+    const adminPinHash = await hashSecret('102030');
+    const adminUser = {
+      id: 'admin-user-1',
+      email: 'admin@paylo.ph',
+      isActive: true,
+      passwordHash: 'unused',
+      clockPinHash: adminPinHash,
+      failedPinAttempts: 0,
+      pinLockedUntil: null,
+      homeBranchId: 'branch-1',
+      role: { code: 'OWNER', name: 'Owner' },
+    };
+
+    const adminEmp = {
+      id: 'emp-admin',
+      userId: adminUser.id,
+      employeeCode: 'ADM-001',
+      firstName: 'System',
+      lastName: 'Administrator',
+      homeBranchId: 'branch-1',
+      employmentStatus: 'ACTIVE',
+      workSchedule: DEFAULT_SHIFT_SCHEDULE,
+      homeBranch: { id: 'branch-1', code: 'MAIN', name: 'Main Branch', latitude: 10.3157, longitude: 123.8854, allowedIps: [] },
+      user: adminUser,
+    };
+    state.employees.set(adminEmp.id, adminEmp);
+
+    const authPrismaMock: any = {
+      employee: {
+        findUnique: async ({ where }: any) =>
+          Array.from(state.employees.values()).find(
+            (e) => e.employeeCode === where.employeeCode,
+          ) ?? null,
+      },
+      user: {
+        findUnique: async ({ where }: any) =>
+          where.id === adminUser.id ? adminUser : null,
+        update: async () => adminUser,
+      },
+      attendanceRecord: {
+        findFirst: async () => null,
+      },
+    };
+
+    const adminAuth = new AuthService(
+      authPrismaMock as PrismaService,
+      { log: async () => undefined } as unknown as AuditService,
+      {} as QrChallengeService,
+    );
+
+    const loginRes = await adminAuth.adminPinLogin({
+      adminCode: 'ADM-001',
+      pin: '102030',
+    });
+    expect(loginRes.accessToken).toBeTruthy();
+    expect(loginRes.user.role).toBe('OWNER');
+    expect(loginRes.user.employee?.employeeCode).toBe('ADM-001');
+    expect(loginRes.attendance.autoClockInApplied).toBe(false);
+
+    // Wrong PIN must be rejected
+    await expect(
+      adminAuth.adminPinLogin({ adminCode: 'ADM-001', pin: '999999' }),
+    ).rejects.toThrow(/invalid clock-in pin/i);
+
+    // Scan in emp-1 and verify Admin Active Staff + Records endpoints reflect it
+    const now = new Date();
+    const tok = await attendanceService.generateAttendanceQrToken({}, undefined, now);
+    await attendanceService.scanAttendanceQr(
+      'user-1',
+      { qrPayload: tok.qrPayload },
+      {},
+      now,
+    );
+
+    const adminRequester = {
+      id: adminUser.id,
+      email: adminUser.email,
+      role: Role.OWNER,
+      homeBranchId: 'branch-1',
+    };
+    const activeRes = await attendanceService.getAdminActiveStaff(adminRequester);
+    expect(activeRes.summary.totalStaff).toBe(2);
+    expect(activeRes.summary.timedInCount).toBe(1);
+
+    const recordsRes = await attendanceService.getAdminAttendanceRecords(
+      adminRequester,
+      {},
+    );
+    expect(recordsRes.count).toBe(1);
+    expect(recordsRes.records[0].employee.employeeCode).toBe('EMP-001');
+
+    // Admin overrides emp-1 time to full 8h shift (08:00 - 17:00) -> turns green on calendar
+    const overrideRes = await attendanceService.adminOverrideAttendanceTime(
+      adminRequester,
+      {
+        employeeId: 'emp-1',
+        workDate: '2026-12-16',
+        timeIn: '08:00',
+        timeOut: '17:00',
+        reason: 'Verify 8h calendar green state',
+      },
+    );
+    expect(overrideRes.record.regularMinutes).toBe(480);
+    expect(overrideRes.record.status).toBe(AttendanceRecordStatus.COMPLETE);
+    expect(overrideRes.calendarPreview.turnsGreen).toBe(true);
   });
 });

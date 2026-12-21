@@ -20,6 +20,7 @@ import { AuthenticatedUser } from '../common/guards/roles.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import {
+  buildZonedTimestamp,
   computeAutoCloseWindow,
   computeDistanceMeters,
   countAbsentWorkdays,
@@ -35,6 +36,8 @@ import {
   ShiftScheduleConfig,
 } from './attendance-config';
 import {
+  AdminAttendanceRecordsQueryDto,
+  AdminOverrideAttendanceDto,
   ApproveAttendanceRecordDto,
   CreateAttendanceCorrectionDto,
   ExceptionReportQueryDto,
@@ -251,6 +254,30 @@ export class AttendanceService {
       ttlSeconds,
       expiresAt: expiresAt.toISOString(),
     };
+  }
+
+  /**
+   * Non-PII status check for kiosk screens to immediately rotate after a token is consumed.
+   */
+  async getAttendanceQrTokenStatus(tokenId: string) {
+    const token = await this.prisma.attendanceQrToken.findUnique({
+      where: { tokenId: tokenId.trim() },
+      select: { consumedAt: true, expiresAt: true },
+    });
+
+    if (!token) {
+      return { status: 'EXPIRED' as const, consumed: false };
+    }
+
+    if (token.consumedAt) {
+      return { status: 'CONSUMED' as const, consumed: true };
+    }
+
+    if (token.expiresAt.getTime() <= Date.now()) {
+      return { status: 'EXPIRED' as const, consumed: false };
+    }
+
+    return { status: 'ACTIVE' as const, consumed: false };
   }
 
   /**
@@ -1667,6 +1694,429 @@ export class AttendanceService {
       payrollPeriodId,
       reopened: true,
       reason: dto.reason,
+    };
+  }
+
+  /**
+   * Admin: list all active staff and their live today Time In / Time Out status.
+   */
+  async getAdminActiveStaff(
+    requester: AuthenticatedUser,
+    branchIdFilter?: string,
+  ) {
+    const policy = await this.settingsService.getAttendancePolicy();
+    const todayKey = getWorkDateKey(new Date(), policy.timezone);
+    const todayWorkDate = workDateKeyToDate(todayKey);
+
+    const branchId =
+      requester.role === Role.BRANCH_MANAGER
+        ? requester.homeBranchId
+        : branchIdFilter;
+
+    const [employees, todayRecords] = await Promise.all([
+      this.prisma.employee.findMany({
+        where: {
+          ...(branchId ? { homeBranchId: branchId } : {}),
+          OR: [
+            {
+              user: {
+                registrationStatus: ApprovalStatus.APPROVED,
+                isActive: true,
+              },
+            },
+            {
+              userId: null,
+              employmentStatus: { in: ['ACTIVE', 'PROBATIONARY'] },
+            },
+          ],
+        },
+        include: {
+          homeBranch: { select: { id: true, code: true, name: true } },
+          workSchedule: {
+            select: { name: true, startTime: true, endTime: true },
+          },
+          user: {
+            select: {
+              id: true,
+              email: true,
+              isActive: true,
+              registrationStatus: true,
+              role: { select: { code: true, name: true } },
+            },
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }, { employeeCode: 'asc' }],
+      }),
+      this.prisma.attendanceRecord.findMany({
+        where: {
+          workDate: todayWorkDate,
+          ...(branchId ? { employee: { homeBranchId: branchId } } : {}),
+        },
+      }),
+    ]);
+
+    const recordByEmpId = new Map(todayRecords.map((r) => [r.employeeId, r]));
+
+    const staff = employees.map((emp) => {
+      const rec = recordByEmpId.get(emp.id) ?? null;
+      const shiftState: 'TIMED_IN' | 'TIMED_OUT' | 'NOT_TIMED_IN' =
+        rec?.timeIn && !rec?.timeOut
+          ? 'TIMED_IN'
+          : rec?.timeIn && rec?.timeOut
+            ? 'TIMED_OUT'
+            : 'NOT_TIMED_IN';
+
+      return {
+        userId: emp.user?.id ?? emp.userId ?? null,
+        employeeId: emp.id,
+        employeeCode: emp.employeeCode,
+        fullName: `${emp.firstName} ${emp.lastName}`,
+        email: emp.user?.email ?? null,
+        role: emp.user?.role?.code ?? 'EMPLOYEE',
+        branch: emp.homeBranch,
+        schedule: emp.workSchedule,
+        shiftState,
+        recordId: rec?.id ?? null,
+        timeIn: rec?.timeIn?.toISOString() ?? null,
+        timeOut: rec?.timeOut?.toISOString() ?? null,
+        lateMinutes: rec?.lateMinutes ?? 0,
+        undertimeMinutes: rec?.undertimeMinutes ?? 0,
+        isEarlyOut: rec?.isEarlyOut ?? false,
+        isAutoClosed: rec?.isAutoClosed ?? false,
+        status: rec?.status ?? null,
+        exceptionFlags: rec?.exceptionFlags ?? [],
+      };
+    });
+
+    const summary = {
+      totalStaff: staff.length,
+      timedInCount: staff.filter((s) => s.shiftState === 'TIMED_IN').length,
+      timedOutCount: staff.filter((s) => s.shiftState === 'TIMED_OUT').length,
+      notTimedInCount: staff.filter((s) => s.shiftState === 'NOT_TIMED_IN')
+        .length,
+      flaggedCount: staff.filter(
+        (s) =>
+          s.status === AttendanceRecordStatus.NEEDS_REVIEW ||
+          s.status === AttendanceRecordStatus.INCOMPLETE_NEEDS_APPROVAL,
+      ).length,
+    };
+
+    return {
+      workDate: todayKey,
+      timezone: policy.timezone,
+      summary,
+      staff,
+    };
+  }
+
+  /**
+   * Admin: inspect Time In / Time Out records across staff with filters.
+   */
+  async getAdminAttendanceRecords(
+    requester: AuthenticatedUser,
+    query: AdminAttendanceRecordsQueryDto,
+  ) {
+    const policy = await this.settingsService.getAttendancePolicy();
+    const todayKey = getWorkDateKey(new Date(), policy.timezone);
+    const toDate = workDateKeyToDate((query.to ?? todayKey).slice(0, 10));
+    const fromDate = query.from
+      ? workDateKeyToDate(query.from.slice(0, 10))
+      : new Date(toDate.getTime() - 14 * 24 * 60 * 60 * 1000);
+
+    const branchId =
+      requester.role === Role.BRANCH_MANAGER
+        ? requester.homeBranchId
+        : query.branchId;
+
+    const statusFilter =
+      query.status && query.status !== 'ALL'
+        ? (query.status as AttendanceRecordStatus)
+        : undefined;
+
+    const records = await this.prisma.attendanceRecord.findMany({
+      where: {
+        workDate: { gte: fromDate, lte: toDate },
+        ...(statusFilter ? { status: statusFilter } : {}),
+        employee: {
+          ...(branchId ? { homeBranchId: branchId } : {}),
+          ...(query.employeeCode?.trim()
+            ? {
+                employeeCode: {
+                  contains: query.employeeCode.trim(),
+                  mode: 'insensitive',
+                },
+              }
+            : {}),
+        },
+      },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            homeBranch: { select: { id: true, code: true, name: true } },
+          },
+        },
+      },
+      orderBy: [{ workDate: 'desc' }, { updatedAt: 'desc' }],
+      take: 200,
+    });
+
+    return {
+      from: fromDate.toISOString().slice(0, 10),
+      to: toDate.toISOString().slice(0, 10),
+      timezone: policy.timezone,
+      count: records.length,
+      records,
+    };
+  }
+
+  /**
+   * Admin: list staff attendance correction requests for review.
+   */
+  async getAdminCorrections(
+    requester: AuthenticatedUser,
+    status?: string,
+  ) {
+    const branchId =
+      requester.role === Role.BRANCH_MANAGER
+        ? requester.homeBranchId
+        : undefined;
+
+    const statusFilter =
+      status && status !== 'ALL' ? (status as ApprovalStatus) : undefined;
+
+    const corrections = await this.prisma.attendanceAdjustment.findMany({
+      where: {
+        ...(statusFilter ? { status: statusFilter } : {}),
+        ...(branchId ? { employee: { homeBranchId: branchId } } : {}),
+      },
+      include: {
+        employee: {
+          select: {
+            id: true,
+            employeeCode: true,
+            firstName: true,
+            lastName: true,
+            homeBranch: { select: { id: true, code: true, name: true } },
+          },
+        },
+        approvals: {
+          include: {
+            approver: { select: { id: true, email: true } },
+          },
+          orderBy: { decidedAt: 'desc' },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+
+    return { count: corrections.length, corrections };
+  }
+
+  /**
+   * Admin: list payroll periods and their attendance cutoff lock status.
+   */
+  async getAdminPayrollPeriods(requester: AuthenticatedUser) {
+    const branchId =
+      requester.role === Role.BRANCH_MANAGER
+        ? requester.homeBranchId
+        : undefined;
+
+    const periods = await this.prisma.payrollPeriod.findMany({
+      where: branchId ? { OR: [{ branchId: null }, { branchId }] } : {},
+      include: {
+        branch: { select: { id: true, code: true, name: true } },
+        attendanceLockedBy: { select: { id: true, email: true } },
+        _count: { select: { attendanceSummaries: true } },
+      },
+      orderBy: { startDate: 'desc' },
+      take: 24,
+    });
+
+    return { count: periods.length, periods };
+  }
+
+  /**
+   * Admin: manipulate/override a specific staff member's Time In / Time Out for a workDate
+   * (useful for supervisor adjustments and testing shift validation, Time Out, and calendar status).
+   * Preserves originalTimeIn / originalTimeOut and records an immutable AuditLog entry.
+   */
+  async adminOverrideAttendanceTime(
+    requester: AuthenticatedUser,
+    dto: AdminOverrideAttendanceDto,
+  ) {
+    if (requester.role === Role.ACCOUNTANT) {
+      throw new ForbiddenException(
+        'Accountants are not permitted to edit attendance records.',
+      );
+    }
+
+    const employee = await this.prisma.employee.findUnique({
+      where: { id: dto.employeeId },
+      include: { workSchedule: true },
+    });
+
+    if (!employee) {
+      throw new NotFoundException('Employee not found.');
+    }
+
+    if (
+      requester.role === Role.BRANCH_MANAGER &&
+      employee.homeBranchId !== requester.homeBranchId
+    ) {
+      throw new ForbiddenException(
+        'Branch Managers can only edit attendance for employees in their home branch.',
+      );
+    }
+
+    const policy = await this.settingsService.getAttendancePolicy();
+    const workDateKey = dto.workDate.slice(0, 10);
+    const workDate = workDateKeyToDate(workDateKey);
+
+    await this.assertWorkDateNotLocked(workDate, employee.homeBranchId);
+
+    const parseTimeField = (
+      raw: string | null | undefined,
+      isEnd = false,
+      refStart: Date | null = null,
+    ): Date | null => {
+      if (raw == null || raw.trim() === '') return null;
+      const trimmed = raw.trim();
+      if (/^\d{1,2}:\d{2}$/.test(trimmed)) {
+        const [h, m] = trimmed.split(':').map(Number);
+        const hhmm = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+        let ts = buildZonedTimestamp(workDateKey, hhmm, policy.timezone, 0);
+        if (isEnd && refStart && ts.getTime() < refStart.getTime()) {
+          ts = buildZonedTimestamp(workDateKey, hhmm, policy.timezone, 1);
+        }
+        return ts;
+      }
+      const parsed = new Date(trimmed);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException(`Invalid timestamp format: ${trimmed}`);
+      }
+      return parsed;
+    };
+
+    const existing = await this.prisma.attendanceRecord.findUnique({
+      where: {
+        employeeId_workDate: {
+          employeeId: employee.id,
+          workDate,
+        },
+      },
+    });
+
+    const nextTimeIn =
+      dto.timeIn !== undefined
+        ? parseTimeField(dto.timeIn, false, null)
+        : (existing?.timeIn ?? null);
+    const nextTimeOut =
+      dto.timeOut !== undefined
+        ? parseTimeField(dto.timeOut, true, nextTimeIn)
+        : (existing?.timeOut ?? null);
+
+    const schedule = this.toScheduleConfig(employee.workSchedule);
+    const existingApprovedOt = await this.getApprovedOvertimeMinutes(
+      employee.id,
+      workDate,
+    );
+    const approvedOt = dto.approvedOvertimeMinutes ?? existingApprovedOt;
+
+    const evaluation = nextTimeIn
+      ? evaluateAttendance({
+          workDateKey,
+          timeIn: nextTimeIn,
+          timeOut: nextTimeOut,
+          schedule,
+          policy,
+          approvedOvertimeMinutes: approvedOt,
+        })
+      : null;
+
+    const finalStatus =
+      dto.statusOverride && dto.statusOverride !== 'AUTO'
+        ? (dto.statusOverride as AttendanceRecordStatus)
+        : (evaluation?.status ?? AttendanceRecordStatus.ABSENT);
+
+    const recordData = {
+      timeIn: nextTimeIn,
+      timeOut: nextTimeOut,
+      regularMinutes: evaluation?.regularMinutes ?? 0,
+      overtimeMinutes: evaluation?.overtimeMinutes ?? 0,
+      nightDiffMinutes: evaluation?.nightDiffMinutes ?? 0,
+      lateMinutes: evaluation?.lateMinutes ?? 0,
+      undertimeMinutes: evaluation?.undertimeMinutes ?? 0,
+      isEarlyOut: evaluation?.isEarlyOut ?? false,
+      isAutoClosed: false,
+      autoClosedAt: null,
+      exceptionFlags: evaluation?.exceptionFlags ?? [],
+      status: finalStatus,
+    };
+
+    const record = await this.prisma.$transaction(async (tx) => {
+      const saved = existing
+        ? await tx.attendanceRecord.update({
+            where: { id: existing.id },
+            data: {
+              ...recordData,
+              // Never overwrite original QR punches
+              originalTimeIn: existing.originalTimeIn ?? existing.timeIn,
+              originalTimeOut: existing.originalTimeOut ?? existing.timeOut,
+            },
+          })
+        : await tx.attendanceRecord.create({
+            data: {
+              employeeId: employee.id,
+              workDate,
+              ...recordData,
+              originalTimeIn: null,
+              originalTimeOut: null,
+            },
+          });
+
+      await tx.auditLog.create({
+        data: {
+          userId: requester.id,
+          action: 'ADMIN_ATTENDANCE_TIME_OVERRIDE',
+          entityType: 'AttendanceRecord',
+          entityId: saved.id,
+          oldValue: existing
+            ? {
+                timeIn: existing.timeIn?.toISOString() ?? null,
+                timeOut: existing.timeOut?.toISOString() ?? null,
+                status: existing.status,
+              }
+            : undefined,
+          newValue: {
+            timeIn: saved.timeIn?.toISOString() ?? null,
+            timeOut: saved.timeOut?.toISOString() ?? null,
+            status: saved.status,
+            regularMinutes: saved.regularMinutes,
+            lateMinutes: saved.lateMinutes,
+            undertimeMinutes: saved.undertimeMinutes,
+            overtimeMinutes: saved.overtimeMinutes,
+            reason: dto.reason ?? 'Admin time adjustment',
+          },
+        },
+      });
+
+      return saved;
+    });
+
+    const totalWorkedMinutes = record.regularMinutes + record.overtimeMinutes;
+    return {
+      record,
+      evaluation,
+      calendarPreview: {
+        turnsGreen:
+          Boolean(record.timeIn && record.timeOut) && totalWorkedMinutes >= 480,
+        workedMinutes: totalWorkedMinutes,
+      },
     };
   }
 
