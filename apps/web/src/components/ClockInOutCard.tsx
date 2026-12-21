@@ -1,5 +1,5 @@
-import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useState } from 'react';
+import { AttendanceQrSvg, PayloLogo } from '../assets/svg';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { AttendanceLogItem, StaffRole } from '../types/auth';
 
@@ -294,12 +294,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
       <section className="flex flex-col justify-between bg-navy px-8 py-12 text-white sm:px-14 lg:px-16 lg:py-16">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5">
-            <div
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-violet text-xl font-extrabold text-violet-ink"
-              aria-hidden="true"
-            >
-              P
-            </div>
+            <PayloLogo size={44} variant="violet" className="shrink-0" />
             <div>
               <p className="text-xl font-extrabold leading-tight tracking-tight text-white">
                 Paylo
@@ -339,7 +334,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
               </p>
             )}
             <div className="mt-4 rounded-xl bg-white p-2">
-              <QRCodeSVG
+              <AttendanceQrSvg
                 value={qrChallenge.qrPayload}
                 size={240}
                 level="M"

@@ -1,30 +1,68 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { PayloLogo } from './assets/svg/PayloLogo';
 import type { SignedInSession } from './components/ClockInOutCard';
 import { AttendanceLogItem, STAFF_ROLE_LABELS, StaffRole } from './types/auth';
 
+const loadClockInOutCard = () => import('./components/ClockInOutCard');
+const loadAdminPage = () => import('./pages/AdminPage');
+const loadPayrollPage = () => import('./pages/PayrollPage');
+const loadPeoplePage = () => import('./pages/PeoplePage');
+const loadReportsPage = () => import('./pages/ReportsPage');
+const loadSettingsPage = () => import('./pages/SettingsPage');
+const loadTimePage = () => import('./pages/TimePage');
+
 const ClockInOutCard = lazy(() =>
-  import('./components/ClockInOutCard').then((m) => ({
-    default: m.ClockInOutCard,
-  })),
+  loadClockInOutCard().then((m) => ({ default: m.ClockInOutCard })),
 );
 const AdminPage = lazy(() =>
-  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })),
+  loadAdminPage().then((m) => ({ default: m.AdminPage })),
 );
 const PayrollPage = lazy(() =>
-  import('./pages/PayrollPage').then((m) => ({ default: m.PayrollPage })),
+  loadPayrollPage().then((m) => ({ default: m.PayrollPage })),
 );
 const PeoplePage = lazy(() =>
-  import('./pages/PeoplePage').then((m) => ({ default: m.PeoplePage })),
+  loadPeoplePage().then((m) => ({ default: m.PeoplePage })),
 );
 const ReportsPage = lazy(() =>
-  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })),
+  loadReportsPage().then((m) => ({ default: m.ReportsPage })),
 );
 const SettingsPage = lazy(() =>
-  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+  loadSettingsPage().then((m) => ({ default: m.SettingsPage })),
 );
 const TimePage = lazy(() =>
-  import('./pages/TimePage').then((m) => ({ default: m.TimePage })),
+  loadTimePage().then((m) => ({ default: m.TimePage })),
 );
+
+const SECTION_PREFETCHERS: Partial<Record<NavSection, () => Promise<unknown>>> =
+  {
+    admin: loadAdminPage,
+    people: loadPeoplePage,
+    payroll: loadPayrollPage,
+    time: loadTimePage,
+    reports: loadReportsPage,
+    settings: loadSettingsPage,
+  };
+
+// Start fetching the active route chunk immediately (in parallel with React bootstrap)
+if (typeof window !== 'undefined') {
+  const initialPath = (
+    window.location.pathname.replace(/^\/+/, '') ||
+    window.location.hash.replace(/^#\/?/, '')
+  )
+    .split('/')[0]
+    .toLowerCase() as NavSection;
+  void SECTION_PREFETCHERS[initialPath]?.();
+}
+
+const SECTION_TITLES: Record<NavSection, string> = {
+  dashboard: 'Paylo — Dashboard & Payroll Overview',
+  admin: 'Paylo — Admin Attendance Console',
+  people: 'Paylo — People & Branches',
+  payroll: 'Paylo — Payroll Run & Payslips',
+  time: 'Paylo — Time & Attendance',
+  reports: 'Paylo — Reports & Journal Entries',
+  settings: 'Paylo — Payroll Settings & Statutory Rates',
+};
 
 const SESSION_STORAGE_KEY = 'paylo_web_session_v1';
 
@@ -239,6 +277,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    document.title = session
+      ? SECTION_TITLES[activeNav]
+      : 'Paylo — Sign In & Attendance Kiosk';
+  }, [activeNav, session]);
+
+  useEffect(() => {
     const onPopState = () => {
       const next = getNavSectionFromLocation();
       setActiveNav(next);
@@ -309,17 +353,18 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-bg text-ink md:flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-btn focus:bg-navy focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-white"
+      >
+        Skip to main content
+      </a>
       {/* 240px Deep Navy Sidebar (Desktop) */}
       <aside className="hidden w-[240px] shrink-0 flex-col justify-between bg-navy px-4 py-6 text-white md:flex">
         <div>
           {/* Paylo Brand Mark */}
           <div className="flex items-center gap-3 px-2">
-            <div
-              className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-violet text-lg font-extrabold text-violet-ink"
-              aria-hidden="true"
-            >
-              P
-            </div>
+            <PayloLogo size={40} variant="violet" className="shrink-0" />
             <div>
               <span className="block text-lg font-extrabold leading-tight tracking-tight text-white">
                 Paylo
@@ -337,6 +382,9 @@ export function App() {
                 <button
                   key={item.id}
                   type="button"
+                  aria-current={isActive ? 'page' : undefined}
+                  onMouseEnter={() => void SECTION_PREFETCHERS[item.id]?.()}
+                  onFocus={() => void SECTION_PREFETCHERS[item.id]?.()}
                   onClick={() => navigateTo(item.id)}
                   className={`relative flex w-full items-center rounded-input px-4 py-3 text-left text-base font-semibold transition ${
                     isActive
@@ -375,12 +423,11 @@ export function App() {
         <header className="sticky top-0 z-20 flex min-h-[72px] flex-wrap items-center justify-between gap-4 border-b border-border bg-surface px-5 py-3 md:px-8">
           <div className="flex min-w-0 flex-1 items-center gap-3">
             {/* Mobile Brand Mark */}
-            <div
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-navy text-base font-extrabold text-violet md:hidden"
-              aria-hidden="true"
-            >
-              P
-            </div>
+            <PayloLogo
+              size={36}
+              variant="navy"
+              className="shrink-0 md:hidden"
+            />
 
             <div className="relative w-full max-w-sm">
               <label htmlFor="paylo-search" className="sr-only">
@@ -432,7 +479,10 @@ export function App() {
         </header>
 
         {/* Page Content (max 1240px) */}
-        <main className="mx-auto w-full max-w-[1240px] space-y-7 px-5 py-8 md:px-8">
+        <main
+          id="main-content"
+          className="mx-auto w-full max-w-[1240px] space-y-7 px-5 py-8 md:px-8"
+        >
           {/* Greeting & Role Scope */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -601,7 +651,7 @@ export function App() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => setActiveNav('time')}
+                          onClick={() => navigateTo('time')}
                           className="font-bold text-royal transition hover:underline"
                         >
                           Review
@@ -613,7 +663,7 @@ export function App() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => setActiveNav('time')}
+                          onClick={() => navigateTo('time')}
                           className="font-bold text-royal transition hover:underline"
                         >
                           Review
@@ -742,7 +792,7 @@ export function App() {
                   </h2>
                   <button
                     type="button"
-                    onClick={() => setActiveNav('payroll')}
+                    onClick={() => navigateTo('payroll')}
                     className="text-base font-bold text-royal transition hover:underline"
                   >
                     View all 42 payslips
@@ -832,7 +882,8 @@ export function App() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveNav(item.id)}
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => navigateTo(item.id)}
               className={`flex min-h-[46px] flex-col items-center justify-center text-sm font-semibold transition ${
                 isActive ? 'text-royal' : 'text-muted'
               }`}
@@ -886,7 +937,7 @@ export function App() {
                 type="button"
                 onClick={() => {
                   setShowLogoutPrompt(false);
-                  setActiveNav('time');
+                  navigateTo('time');
                 }}
                 className="h-11 rounded-btn bg-violet px-5 text-sm font-extrabold text-violet-ink hover:brightness-95"
               >
