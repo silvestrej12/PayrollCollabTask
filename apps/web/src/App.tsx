@@ -472,6 +472,7 @@ export function App() {
               <PayrollPage
                 activeRole={activeRole}
                 currentEmployeeCode={session.employeeCode}
+                accessToken={session.accessToken}
               />
             </Suspense>
           ) : activeNav === 'time' ? (

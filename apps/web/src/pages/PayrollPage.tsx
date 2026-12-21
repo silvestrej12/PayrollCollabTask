@@ -1,7 +1,10 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StaffRole } from '../types/auth';
 
-type RunStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED';
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
+
+type RunStatus = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'FINALIZED';
 
 interface PayrollLine {
   employeeCode: string;
@@ -13,7 +16,19 @@ interface PayrollLine {
   pagIbigEe: number;
   tax: number;
   netPay: number;
-  warning?: string;
+  warnings: string[];
+}
+
+interface EmployeePayslipSummary {
+  id: string;
+  referenceNo: string;
+  periodCode: string;
+  payDate: string;
+  grossPay: string;
+  totalDeductions: string;
+  netPay: string;
+  status: string;
+  downloadUrl: string;
 }
 
 const SAMPLE_LINES: PayrollLine[] = [
@@ -27,6 +42,7 @@ const SAMPLE_LINES: PayrollLine[] = [
     pagIbigEe: 100.0,
     tax: 1212.5,
     netPay: 17312.5,
+    warnings: [],
   },
   {
     employeeCode: 'EMP-TEST',
@@ -38,6 +54,7 @@ const SAMPLE_LINES: PayrollLine[] = [
     pagIbigEe: 100.0,
     tax: 0.0,
     netPay: 9150.0,
+    warnings: [],
   },
   {
     employeeCode: 'EMP-014',
@@ -49,24 +66,33 @@ const SAMPLE_LINES: PayrollLine[] = [
     pagIbigEe: 100.0,
     tax: 0.0,
     netPay: 5635.0,
-    warning: 'Check daily rate against Region VII Class A minimum (₱582/day)',
+    warnings: [
+      'BELOW_MINIMUM_WAGE: Check daily rate against Region VII Class A minimum (₱582/day)',
+    ],
   },
 ];
 
 interface PayrollPageProps {
   activeRole: StaffRole;
   currentEmployeeCode: string;
+  accessToken?: string | null;
 }
 
 export function PayrollPage({
   activeRole,
   currentEmployeeCode,
+  accessToken = null,
 }: PayrollPageProps) {
   const [branchScope, setBranchScope] = useState<'ALL' | 'MAIN' | 'MND'>('ALL');
+  const [runId, setRunId] = useState<string | null>(null);
   const [status, setStatus] = useState<RunStatus>('DRAFT');
+  const [lines, setLines] = useState<PayrollLine[]>(SAMPLE_LINES);
+  const [myPayslips, setMyPayslips] = useState<EmployeePayslipSummary[]>([]);
   const [preparedBy, setPreparedBy] = useState<string | null>(null);
   const [approvedBy, setApprovedBy] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const isEmployee = activeRole === 'EMPLOYEE';
   const isBranchManager = activeRole === 'BRANCH_MANAGER';
@@ -74,18 +100,150 @@ export function PayrollPage({
   const isAccountant = activeRole === 'ACCOUNTANT';
   const isOwner = activeRole === 'OWNER';
 
-  const visibleLines = SAMPLE_LINES.filter((line) => {
+  const loadLivePayroll = useCallback(async () => {
+    if (!accessToken) return;
+    setError(null);
+
+    try {
+      if (isEmployee) {
+        const res = await fetch(`${API_BASE}/employees/me/payslips`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          payslips: Array<{
+            id: string;
+            referenceNo: string;
+            period: { code: string; payDate: string };
+            grossPay: string;
+            totalDeductions: string;
+            netPay: string;
+            status: string;
+            downloadUrl: string;
+          }>;
+        };
+        setMyPayslips(
+          data.payslips.map((p) => ({
+            id: p.id,
+            referenceNo: p.referenceNo,
+            periodCode: p.period.code,
+            payDate: p.period.payDate,
+            grossPay: p.grossPay,
+            totalDeductions: p.totalDeductions,
+            netPay: p.netPay,
+            status: p.status,
+            downloadUrl: p.downloadUrl,
+          })),
+        );
+        return;
+      }
+
+      const listRes = await fetch(`${API_BASE}/payroll-runs`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!listRes.ok) return;
+      const runs = (await listRes.json()) as Array<{ id: string }>;
+      if (runs.length === 0) return;
+
+      const latestId = runs[0].id;
+      const runRes = await fetch(`${API_BASE}/payroll-runs/${latestId}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!runRes.ok) return;
+
+      const detail = (await runRes.json()) as {
+        run: {
+          id: string;
+          status: RunStatus;
+          preparedBy?: { email: string } | null;
+          approvedBy?: { email: string } | null;
+        };
+        lines: Array<{
+          employeeCode: string;
+          employeeName: string;
+          branch?: { name: string } | null;
+          grossPay: string;
+          netPay: string;
+          warnings: string[];
+          deductions: Array<{ code: string; employeeAmount: string }>;
+        }>;
+      };
+
+      setRunId(detail.run.id);
+      setStatus(detail.run.status);
+      setPreparedBy(detail.run.preparedBy?.email ?? null);
+      setApprovedBy(detail.run.approvedBy?.email ?? null);
+
+      if (detail.lines.length > 0) {
+        setLines(
+          detail.lines.map((l) => {
+            const getDed = (code: string) =>
+              Number(
+                l.deductions.find((d) => d.code === code)?.employeeAmount ?? 0,
+              );
+            return {
+              employeeCode: l.employeeCode,
+              name: l.employeeName,
+              branch: l.branch?.name ?? 'Main Branch',
+              grossPay: Number(l.grossPay),
+              sssEe: getDed('SSS'),
+              philHealthEe: getDed('PHILHEALTH'),
+              pagIbigEe: getDed('PAGIBIG'),
+              tax: getDed('WITHHOLDING_TAX'),
+              netPay: Number(l.netPay),
+              warnings: l.warnings ?? [],
+            };
+          }),
+        );
+      }
+    } catch {
+      // Fall back to sample preview when offline
+    }
+  }, [accessToken, isEmployee]);
+
+  useEffect(() => {
+    void loadLivePayroll();
+  }, [loadLivePayroll]);
+
+  const visibleLines = lines.filter((line) => {
     if (isEmployee) return line.employeeCode === currentEmployeeCode;
-    if (isBranchManager) return line.branch === 'Main Branch';
-    if (branchScope === 'MAIN') return line.branch === 'Main Branch';
-    if (branchScope === 'MND') return line.branch === 'Mandaue Branch';
+    if (isBranchManager) return line.branch.startsWith('Main Branch');
+    if (branchScope === 'MAIN') return line.branch.startsWith('Main Branch');
+    if (branchScope === 'MND') return line.branch.startsWith('Mandaue');
     return true;
   });
 
   const totalGross = visibleLines.reduce((sum, l) => sum + l.grossPay, 0);
   const totalNet = visibleLines.reduce((sum, l) => sum + l.netPay, 0);
 
-  const handleSubmitForApproval = () => {
+  const handleSubmitForApproval = async () => {
+    setError(null);
+    setNotice(null);
+
+    if (accessToken && runId) {
+      setBusy(true);
+      try {
+        const res = await fetch(`${API_BASE}/payroll-runs/${runId}/submit`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as {
+            message?: string;
+          } | null;
+          setError(body?.message ?? 'Failed to submit payroll run.');
+          return;
+        }
+        await loadLivePayroll();
+        setNotice(
+          'Payroll run submitted to the Accountant for maker-checker approval (server-side Region VII wage warnings evaluated).',
+        );
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+
     setStatus('PENDING_APPROVAL');
     setPreparedBy(`${currentEmployeeCode} (${activeRole})`);
     setNotice(
@@ -93,13 +251,41 @@ export function PayrollPage({
     );
   };
 
-  const handleApproveAndLock = () => {
+  const handleApproveAndLock = async () => {
+    setError(null);
+    setNotice(null);
+
     if (!isAccountant) {
-      setNotice(
+      setError(
         'Only an Accountant (different from the preparer) can approve and lock a payroll run.',
       );
       return;
     }
+
+    if (accessToken && runId) {
+      setBusy(true);
+      try {
+        const res = await fetch(`${API_BASE}/payroll-runs/${runId}/approve`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as {
+            message?: string;
+          } | null;
+          setError(body?.message ?? 'Approval blocked by server guardrail.');
+          return;
+        }
+        await loadLivePayroll();
+        setNotice(
+          'Payroll approved and locked inside an ACID transaction. Balanced double-entry Journal Entry posted.',
+        );
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+
     setStatus('APPROVED');
     setApprovedBy(`${currentEmployeeCode} (ACCOUNTANT)`);
     setNotice(
@@ -121,8 +307,8 @@ export function PayrollPage({
             </h2>
             <p className="mt-2 text-base text-white/80">
               {isEmployee
-                ? 'View your finalized semi-monthly earnings, statutory deductions, and net pay.'
-                : 'Payroll Officer computes and submits; Accountant approves and locks balanced journal entries.'}
+                ? 'Only approved and finalized payslips appear here, with time-limited signed download links.'
+                : 'Payroll Officer submits; Accountant approves and locks balanced journal entries in an ACID transaction.'}
             </p>
           </div>
 
@@ -164,13 +350,14 @@ export function PayrollPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {isPayrollOfficer && status === 'DRAFT' && (
+              {(isPayrollOfficer || isOwner) && status === 'DRAFT' && (
                 <button
                   type="button"
-                  onClick={handleSubmitForApproval}
-                  className="h-12 rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-95"
+                  disabled={busy}
+                  onClick={() => void handleSubmitForApproval()}
+                  className="h-12 rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-95 disabled:opacity-60"
                 >
-                  Submit for Accountant approval
+                  {busy ? 'Submitting...' : 'Submit for Accountant approval'}
                 </button>
               )}
 
@@ -183,10 +370,11 @@ export function PayrollPage({
               {isAccountant && status !== 'APPROVED' && (
                 <button
                   type="button"
-                  onClick={handleApproveAndLock}
-                  className="h-12 rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-95"
+                  disabled={busy}
+                  onClick={() => void handleApproveAndLock()}
+                  className="h-12 rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-95 disabled:opacity-60"
                 >
-                  Approve &amp; lock payroll
+                  {busy ? 'Approving...' : 'Approve & lock payroll'}
                 </button>
               )}
 
@@ -200,6 +388,15 @@ export function PayrollPage({
         )}
       </section>
 
+      {error && (
+        <div
+          role="alert"
+          className="rounded-card bg-error-bg px-6 py-4 text-base font-semibold text-error-fg"
+        >
+          {error}
+        </div>
+      )}
+
       {notice && (
         <div className="rounded-card border border-royal/30 bg-paid-bg px-6 py-4 text-base font-semibold text-paid-fg">
           {notice}
@@ -210,6 +407,40 @@ export function PayrollPage({
             </span>
           )}
         </div>
+      )}
+
+      {/* Employee Signed Payslip Downloads (when live payslips exist) */}
+      {isEmployee && myPayslips.length > 0 && (
+        <section className="rounded-card border border-border bg-surface p-6 shadow-paylo">
+          <h3 className="text-xl font-bold text-ink">
+            Approved payslip downloads
+          </h3>
+          <ul className="mt-4 divide-y divide-border text-base">
+            {myPayslips.map((ps) => (
+              <li
+                key={ps.id}
+                className="flex flex-wrap items-center justify-between gap-4 py-4"
+              >
+                <div>
+                  <p className="font-bold text-ink">
+                    {ps.referenceNo} &middot; {ps.periodCode}
+                  </p>
+                  <p className="text-sm text-muted">
+                    Net pay: ₱{Number(ps.netPay).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                  </p>
+                </div>
+                <a
+                  href={ps.downloadUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-11 items-center rounded-btn bg-violet px-5 text-base font-extrabold text-violet-ink hover:brightness-95"
+                >
+                  Download signed payslip
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {/* Summary Totals */}
@@ -269,11 +500,14 @@ export function PayrollPage({
                     <p className="text-sm text-muted">
                       {line.employeeCode} &middot; {line.branch}
                     </p>
-                    {line.warning && (
-                      <p className="mt-1.5 inline-flex rounded-full bg-pending-bg px-3 py-0.5 text-sm font-semibold text-pending-fg">
-                        Warning: {line.warning}
+                    {line.warnings.map((w) => (
+                      <p
+                        key={w}
+                        className="mt-1.5 inline-flex rounded-full bg-pending-bg px-3 py-0.5 text-sm font-semibold text-pending-fg"
+                      >
+                        {w}
                       </p>
-                    )}
+                    ))}
                   </td>
                   <td className="px-4 py-4 text-right tabular-nums text-ink">
                     ₱{line.grossPay.toLocaleString('en-PH', { minimumFractionDigits: 2 })}
