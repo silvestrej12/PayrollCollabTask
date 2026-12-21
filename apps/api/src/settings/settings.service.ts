@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import {
@@ -10,19 +10,37 @@ import { PrismaService } from '../prisma/prisma.service';
 import { UpdateAttendanceSettingsDto } from './dto/settings.dto';
 
 @Injectable()
-export class SettingsService {
+export class SettingsService implements OnModuleInit {
+  private policyCache: { value: AttendancePolicyConfig; expiresAt: number } | null =
+    null;
+  private static readonly POLICY_CACHE_TTL_MS = 60_000;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
   ) {}
 
+  onModuleInit() {
+    // Pre-warm policy cache & DB pool asynchronously on server start
+    void this.getAttendancePolicy().catch(() => undefined);
+  }
+
   async getAttendancePolicy(): Promise<AttendancePolicyConfig> {
-    const setting = await this.prisma.clientSetting.findFirst();
-    if (!setting) {
-      return { ...DEFAULT_ATTENDANCE_POLICY };
+    if (this.policyCache && this.policyCache.expiresAt > Date.now()) {
+      return { ...this.policyCache.value };
     }
 
-    return {
+    const setting = await this.prisma.clientSetting.findFirst();
+    if (!setting) {
+      const fallback = { ...DEFAULT_ATTENDANCE_POLICY };
+      this.policyCache = {
+        value: fallback,
+        expiresAt: Date.now() + SettingsService.POLICY_CACHE_TTL_MS,
+      };
+      return { ...fallback };
+    }
+
+    const resolved: AttendancePolicyConfig = {
       timezone: setting.timezone || DEFAULT_ATTENDANCE_POLICY.timezone,
       qrTokenTtlSeconds:
         setting.qrTokenTtlSeconds ?? DEFAULT_ATTENDANCE_POLICY.qrTokenTtlSeconds,
@@ -58,6 +76,12 @@ export class SettingsService {
         setting.geofenceRadiusMeters ??
         DEFAULT_ATTENDANCE_POLICY.geofenceRadiusMeters,
     };
+
+    this.policyCache = {
+      value: resolved,
+      expiresAt: Date.now() + SettingsService.POLICY_CACHE_TTL_MS,
+    };
+    return { ...resolved };
   }
 
   async updateAttendancePolicy(
@@ -81,6 +105,7 @@ export class SettingsService {
       });
     }
 
+    this.policyCache = null;
     const after = await this.getAttendancePolicy();
 
     await this.auditService.log({

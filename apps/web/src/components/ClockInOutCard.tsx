@@ -203,7 +203,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
     ) {
       setError(
         signInMode === 'admin'
-          ? 'Please enter your 4–6 digit Admin PIN (e.g. 102030).'
+          ? 'Please enter your 4–6 digit Admin PIN.'
           : 'Please enter the 6-digit refreshing PIN shown in your mobile companion app.',
       );
       return;
@@ -520,12 +520,12 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
                 maxLength={6}
                 value={totpCode}
                 onChange={(e) => setTotpCode(e.target.value)}
-                placeholder={signInMode === 'admin' ? '102030' : '000000'}
+                placeholder={signInMode === 'admin' ? '••••••' : '000000'}
                 className="mt-2 w-full rounded-input border border-border bg-bg px-4 py-4 text-2xl font-bold tabular-nums tracking-[0.35em] text-ink placeholder:tracking-[0.35em] placeholder:text-muted/60 focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
               />
               <p className="mt-2 text-base text-muted">
                 {signInMode === 'admin'
-                  ? 'Uses your configured Admin PIN (default seed: ADM-001 / 102030).'
+                  ? 'Uses your configured Admin PIN.'
                   : 'Codes rotate every 30 seconds and are single-use per account.'}
               </p>
             </div>

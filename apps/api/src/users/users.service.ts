@@ -15,10 +15,20 @@ import { CreateStaffAccountDto } from './dto/users.dto';
 
 @Injectable()
 export class UsersService {
+  private listCache = new Map<
+    string,
+    { data: unknown[]; expiresAt: number }
+  >();
+  private static readonly LIST_CACHE_TTL_MS = 30_000;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
   ) {}
+
+  invalidateListCache() {
+    this.listCache.clear();
+  }
 
   async createStaffAccount(
     actor: AuthenticatedUser,
@@ -97,6 +107,7 @@ export class UsersService {
       },
     });
 
+    this.invalidateListCache();
     return {
       id: created.user.id,
       email: created.user.email,
@@ -113,6 +124,15 @@ export class UsersService {
   }
 
   async listStaffAccounts(actor: AuthenticatedUser) {
+    const cacheKey =
+      actor.role === Role.BRANCH_MANAGER && actor.homeBranchId
+        ? `branch:${actor.homeBranchId}`
+        : 'all';
+    const cached = this.listCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+
     const branchFilter =
       actor.role === Role.BRANCH_MANAGER && actor.homeBranchId
         ? { homeBranchId: actor.homeBranchId }
@@ -121,8 +141,14 @@ export class UsersService {
     const users = await this.prisma.user.findMany({
       where: branchFilter,
       orderBy: { createdAt: 'desc' },
-      include: {
-        role: { select: { code: true, name: true } },
+      select: {
+        id: true,
+        email: true,
+        isActive: true,
+        registrationStatus: true,
+        clockPinHash: true,
+        createdAt: true,
+        role: { select: { code: true } },
         homeBranch: { select: { id: true, code: true, name: true } },
         employee: {
           select: {
@@ -136,7 +162,7 @@ export class UsersService {
       },
     });
 
-    return users.map((u) => ({
+    const mapped = users.map((u) => ({
       id: u.id,
       email: u.email,
       role: u.role.code,
@@ -147,6 +173,12 @@ export class UsersService {
       employee: u.employee,
       createdAt: u.createdAt,
     }));
+
+    this.listCache.set(cacheKey, {
+      data: mapped,
+      expiresAt: Date.now() + UsersService.LIST_CACHE_TTL_MS,
+    });
+    return mapped;
   }
 
   async approveRegistration(
@@ -221,6 +253,7 @@ export class UsersService {
       });
     });
 
+    this.invalidateListCache();
     return {
       id: targetUserId,
       registrationStatus: ApprovalStatus.APPROVED,
@@ -288,6 +321,7 @@ export class UsersService {
       });
     });
 
+    this.invalidateListCache();
     return {
       id: targetUserId,
       registrationStatus: ApprovalStatus.REJECTED,
@@ -383,6 +417,7 @@ export class UsersService {
       });
     });
 
+    this.invalidateListCache();
     return {
       deleted: true,
       id: targetUserId,
@@ -415,6 +450,7 @@ export class UsersService {
       newValue: { isActive: false },
     });
 
+    this.invalidateListCache();
     return { id: targetUserId, isActive: false };
   }
 }

@@ -56,11 +56,19 @@ const PAYROLL_ELIGIBLE_STATUSES = new Set<AttendanceRecordStatus>([
 
 @Injectable()
 export class AttendanceService {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private activeStaffCache = new Map<string, { data: any; expiresAt: number }>();
+  private static readonly ACTIVE_STAFF_CACHE_TTL_MS = 30_000;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly settingsService: SettingsService,
     private readonly auditService: AuditService,
   ) {}
+
+  invalidateActiveStaffCache() {
+    this.activeStaffCache.clear();
+  }
 
   private getQrSigningSecret(): string {
     return (
@@ -1713,6 +1721,42 @@ export class AttendanceService {
         ? requester.homeBranchId
         : branchIdFilter;
 
+    const cacheKey = `${todayKey}:${branchId ?? 'all'}`;
+    const cached = this.activeStaffCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data as {
+        workDate: string;
+        timezone: string;
+        summary: {
+          totalStaff: number;
+          timedInCount: number;
+          timedOutCount: number;
+          notTimedInCount: number;
+          flaggedCount: number;
+        };
+        staff: Array<{
+          userId: string | null;
+          employeeId: string;
+          employeeCode: string;
+          fullName: string;
+          email: string | null;
+          role: string;
+          branch: { id: string; code: string; name: string } | null;
+          schedule: { name: string; startTime: string; endTime: string } | null;
+          shiftState: 'TIMED_IN' | 'TIMED_OUT' | 'NOT_TIMED_IN';
+          recordId: string | null;
+          timeIn: string | null;
+          timeOut: string | null;
+          lateMinutes: number;
+          undertimeMinutes: number;
+          isEarlyOut: boolean;
+          isAutoClosed: boolean;
+          status: AttendanceRecordStatus | null;
+          exceptionFlags: string[];
+        }>;
+      };
+    }
+
     const [employees, todayRecords] = await Promise.all([
       this.prisma.employee.findMany({
         where: {
@@ -1730,7 +1774,12 @@ export class AttendanceService {
             },
           ],
         },
-        include: {
+        select: {
+          id: true,
+          userId: true,
+          employeeCode: true,
+          firstName: true,
+          lastName: true,
           homeBranch: { select: { id: true, code: true, name: true } },
           workSchedule: {
             select: { name: true, startTime: true, endTime: true },
@@ -1739,9 +1788,7 @@ export class AttendanceService {
             select: {
               id: true,
               email: true,
-              isActive: true,
-              registrationStatus: true,
-              role: { select: { code: true, name: true } },
+              role: { select: { code: true } },
             },
           },
         },
@@ -1751,6 +1798,18 @@ export class AttendanceService {
         where: {
           workDate: todayWorkDate,
           ...(branchId ? { employee: { homeBranchId: branchId } } : {}),
+        },
+        select: {
+          id: true,
+          employeeId: true,
+          timeIn: true,
+          timeOut: true,
+          lateMinutes: true,
+          undertimeMinutes: true,
+          isEarlyOut: true,
+          isAutoClosed: true,
+          status: true,
+          exceptionFlags: true,
         },
       }),
     ]);
@@ -1801,12 +1860,19 @@ export class AttendanceService {
       ).length,
     };
 
-    return {
+    const response = {
       workDate: todayKey,
       timezone: policy.timezone,
       summary,
       staff,
     };
+
+    this.activeStaffCache.set(cacheKey, {
+      data: response,
+      expiresAt: Date.now() + AttendanceService.ACTIVE_STAFF_CACHE_TTL_MS,
+    });
+
+    return response;
   }
 
   /**

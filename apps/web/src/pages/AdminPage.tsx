@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SignedInSession } from '../components/ClockInOutCard';
 import { StaffRole } from '../types/auth';
 
@@ -10,7 +10,6 @@ type AdminTab = 'staff' | 'records' | 'accounts' | 'settings' | 'tools';
 interface AdminPageProps {
   accessToken: string | null;
   currentEmployeeCode: string;
-  autoUnlock?: boolean;
   onAdminAuthenticated: (session: SignedInSession) => void;
 }
 
@@ -195,16 +194,43 @@ function formatDateOnly(iso: string): string {
   return iso.slice(0, 10);
 }
 
+function SpinnerIcon({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg
+      className={`animate-spin ${className}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle
+        className="opacity-25"
+        cx="12"
+        cy="12"
+        r="10"
+        stroke="currentColor"
+        strokeWidth="4"
+      />
+      <path
+        className="opacity-90"
+        fill="currentColor"
+        d="M4 12a8 8 0 0 1 8-8V0C5.373 0 0 5.373 0 12h4z"
+      />
+    </svg>
+  );
+}
+
 export function AdminPage({
   accessToken,
   currentEmployeeCode,
-  autoUnlock = true,
   onAdminAuthenticated,
 }: AdminPageProps) {
   const [adminToken, setAdminToken] = useState<string | null>(accessToken);
+  const [adminCodeInput, setAdminCodeInput] = useState('');
+  const [adminPinInput, setAdminPinInput] = useState('');
   const [connectingAdmin, setConnectingAdmin] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('staff');
+  const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [banner, setBanner] = useState<{
     kind: 'ok' | 'error';
     text: string;
@@ -212,7 +238,14 @@ export function AdminPage({
 
   // Active staff
   const [activeStaff, setActiveStaff] = useState<ActiveStaffResponse | null>(
-    null,
+    () => {
+      try {
+        const raw = window.sessionStorage.getItem('paylo_admin_active_staff');
+        return raw ? (JSON.parse(raw) as ActiveStaffResponse) : null;
+      } catch {
+        return null;
+      }
+    },
   );
   const [loadingStaff, setLoadingStaff] = useState(false);
 
@@ -228,6 +261,19 @@ export function AdminPage({
   );
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [filterEmpCode, setFilterEmpCode] = useState('');
+  const [debouncedEmpCode, setDebouncedEmpCode] = useState('');
+
+  // In-memory freshness timestamps & AbortControllers to prevent duplicate/stale fetches
+  const lastFetchedRef = useRef<Record<string, number>>({});
+  const recordsAbortRef = useRef<AbortController | null>(null);
+  const inFlightRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedEmpCode(filterEmpCode.trim());
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [filterEmpCode]);
 
   // Policy Settings
   const [policy, setPolicy] = useState<AttendancePolicySettings | null>(null);
@@ -246,7 +292,14 @@ export function AdminPage({
   const [runningAutoClose, setRunningAutoClose] = useState(false);
 
   // Staff Accounts & Pending Registrations
-  const [accounts, setAccounts] = useState<StaffAccountRow[]>([]);
+  const [accounts, setAccounts] = useState<StaffAccountRow[]>(() => {
+    try {
+      const raw = window.sessionStorage.getItem('paylo_admin_accounts');
+      return raw ? (JSON.parse(raw) as StaffAccountRow[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<StaffAccountRow | null>(
     null,
@@ -273,62 +326,72 @@ export function AdminPage({
     }
   }, [accessToken]);
 
-  const connectAdminSession = useCallback(async () => {
-    setConnectingAdmin(true);
-    try {
-      const res = await fetch(`${API_BASE}/auth/admin-pin-login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminCode: 'ADM-001', pin: '102030' }),
-      });
-      const body = (await res.json().catch(() => null)) as {
-        accessToken?: string;
-        user?: {
-          email?: string;
-          role?: StaffRole;
-          employee?: { employeeCode?: string };
-        };
-        attendance?: { isTimedIn?: boolean; timeIn?: string | null };
-        message?: string | string[];
-      } | null;
-
-      if (res.ok && body?.accessToken) {
-        setAdminToken(body.accessToken);
-        setBanner(null);
-        onAdminAuthenticated({
-          accessToken: body.accessToken,
-          employeeCode: body.user?.employee?.employeeCode ?? 'ADM-001',
-          email: body.user?.email,
-          role: body.user?.role ?? 'OWNER',
-          isClockedIn: Boolean(body.attendance?.isTimedIn),
-          clockInAt: body.attendance?.timeIn ?? null,
-        });
-      } else {
-        const msg = Array.isArray(body?.message)
-          ? body.message.join(', ')
-          : body?.message;
+  const handleAdminSignIn = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!adminCodeInput.trim() || !adminPinInput.trim()) {
         setBanner({
           kind: 'error',
-          text:
-            msg ??
-            'Could not connect to Admin API. Make sure `npm run dev:api` is running and `ADM-001` is seeded.',
+          text: 'Enter both your Admin Code and Admin PIN.',
         });
+        return;
       }
-    } catch {
-      setBanner({
-        kind: 'error',
-        text: 'Cannot reach API server. Make sure `npm run dev:api` is running.',
-      });
-    } finally {
-      setConnectingAdmin(false);
-    }
-  }, [onAdminAuthenticated]);
 
-  // Auto-connect Admin API session in the background when accessing /admin directly (no login gate)
-  useEffect(() => {
-    if (!autoUnlock || adminToken) return;
-    void connectAdminSession();
-  }, [autoUnlock, adminToken, connectAdminSession]);
+      setConnectingAdmin(true);
+      setBanner(null);
+      try {
+        const res = await fetch(`${API_BASE}/auth/admin-pin-login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            adminCode: adminCodeInput.trim(),
+            pin: adminPinInput.trim(),
+          }),
+        });
+        const body = (await res.json().catch(() => null)) as {
+          accessToken?: string;
+          user?: {
+            email?: string;
+            role?: StaffRole;
+            employee?: { employeeCode?: string };
+          };
+          attendance?: { isTimedIn?: boolean; timeIn?: string | null };
+          message?: string | string[];
+        } | null;
+
+        if (res.ok && body?.accessToken) {
+          setAdminToken(body.accessToken);
+          setAdminPinInput('');
+          setBanner(null);
+          onAdminAuthenticated({
+            accessToken: body.accessToken,
+            employeeCode:
+              body.user?.employee?.employeeCode ?? adminCodeInput.trim(),
+            email: body.user?.email,
+            role: body.user?.role ?? 'OWNER',
+            isClockedIn: Boolean(body.attendance?.isTimedIn),
+            clockInAt: body.attendance?.timeIn ?? null,
+          });
+        } else {
+          const msg = Array.isArray(body?.message)
+            ? body.message.join(', ')
+            : body?.message;
+          setBanner({
+            kind: 'error',
+            text: msg ?? 'Invalid Admin Code or PIN.',
+          });
+        }
+      } catch {
+        setBanner({
+          kind: 'error',
+          text: 'Cannot reach API server. Make sure `npm run dev:api` is running.',
+        });
+      } finally {
+        setConnectingAdmin(false);
+      }
+    },
+    [adminCodeInput, adminPinInput, onAdminAuthenticated],
+  );
 
   const authHeaders = useCallback(
     (tok: string) => ({
@@ -338,25 +401,75 @@ export function AdminPage({
     [],
   );
 
-  const loadActiveStaff = useCallback(async () => {
-    if (!adminToken) return;
-    setLoadingStaff(true);
-    try {
-      const res = await fetch(`${API_BASE}/attendance/admin/active-staff`, {
-        headers: authHeaders(adminToken),
-      });
-      if (!res.ok) throw new Error('Failed to load active staff');
-      const data = (await res.json()) as ActiveStaffResponse;
-      setActiveStaff(data);
-    } catch {
-      setBanner({ kind: 'error', text: 'Could not load active staff list.' });
-    } finally {
-      setLoadingStaff(false);
-    }
-  }, [adminToken, authHeaders]);
+  const loadActiveStaff = useCallback(
+    async (options?: { background?: boolean; force?: boolean }) => {
+      if (!adminToken) return;
+      const now = Date.now();
+      if (
+        !options?.force &&
+        now - (lastFetchedRef.current.staff ?? 0) < 15_000
+      ) {
+        return;
+      }
+      if (inFlightRef.current.has('staff')) return;
+      inFlightRef.current.add('staff');
+      if (!options?.background) setLoadingStaff(true);
+      try {
+        const res = await fetch(`${API_BASE}/attendance/admin/active-staff`, {
+          headers: authHeaders(adminToken),
+        });
+        if (res.status === 401) {
+          setAdminToken(null);
+          setBanner({
+            kind: 'error',
+            text: 'Admin session expired or invalid. Please sign in again.',
+          });
+          return;
+        }
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as {
+            message?: string | string[];
+          } | null;
+          const msg = Array.isArray(errBody?.message)
+            ? errBody?.message.join(', ')
+            : errBody?.message;
+          throw new Error(msg ?? `Failed to load active staff (${res.status})`);
+        }
+        const data = (await res.json()) as ActiveStaffResponse;
+        setActiveStaff(data);
+        try {
+          window.sessionStorage.setItem(
+            'paylo_admin_active_staff',
+            JSON.stringify(data),
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        lastFetchedRef.current.staff = Date.now();
+      } catch (err) {
+        if (!options?.background) {
+          setBanner({
+            kind: 'error',
+            text:
+              err instanceof Error
+                ? err.message
+                : 'Could not load active staff list.',
+          });
+        }
+      } finally {
+        inFlightRef.current.delete('staff');
+        if (!options?.background) setLoadingStaff(false);
+      }
+    },
+    [adminToken, authHeaders],
+  );
 
   const loadRecords = useCallback(async () => {
     if (!adminToken) return;
+    recordsAbortRef.current?.abort();
+    const controller = new AbortController();
+    recordsAbortRef.current = controller;
+
     setLoadingRecords(true);
     try {
       const params = new URLSearchParams();
@@ -364,22 +477,26 @@ export function AdminPage({
       if (filterTo) params.set('to', filterTo);
       if (filterStatus && filterStatus !== 'ALL')
         params.set('status', filterStatus);
-      if (filterEmpCode.trim()) params.set('employeeCode', filterEmpCode.trim());
+      if (debouncedEmpCode) params.set('employeeCode', debouncedEmpCode);
 
       const res = await fetch(
         `${API_BASE}/attendance/admin/records?${params.toString()}`,
-        { headers: authHeaders(adminToken) },
+        { headers: authHeaders(adminToken), signal: controller.signal },
       );
       if (!res.ok) throw new Error('Failed to load records');
       const data = (await res.json()) as { records: AttendanceRecordRow[] };
       setRecords(data.records);
-    } catch {
+      lastFetchedRef.current.records = Date.now();
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setBanner({
         kind: 'error',
         text: 'Could not load Time In / Time Out records.',
       });
     } finally {
-      setLoadingRecords(false);
+      if (recordsAbortRef.current === controller) {
+        setLoadingRecords(false);
+      }
     }
   }, [
     adminToken,
@@ -387,111 +504,202 @@ export function AdminPage({
     filterFrom,
     filterTo,
     filterStatus,
-    filterEmpCode,
+    debouncedEmpCode,
   ]);
 
-  const loadPolicy = useCallback(async () => {
-    if (!adminToken) return;
-    try {
-      const res = await fetch(`${API_BASE}/settings/attendance`, {
-        headers: authHeaders(adminToken),
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as AttendancePolicySettings;
-      setPolicy(data);
-      setAllowedIpsText((data.allowedOfficeIps ?? []).join(', '));
-    } catch {
-      // Ignore
-    }
-  }, [adminToken, authHeaders]);
-
-  const loadAccounts = useCallback(async () => {
-    if (!adminToken) return;
-    setLoadingAccounts(true);
-    try {
-      const res = await fetch(`${API_BASE}/users`, {
-        headers: authHeaders(adminToken),
-      });
-      if (!res.ok) throw new Error('Failed to load accounts');
-      const data = (await res.json()) as StaffAccountRow[];
-      setAccounts(data);
-    } catch {
-      setBanner({
-        kind: 'error',
-        text: 'Could not load staff accounts & registrations.',
-      });
-    } finally {
-      setLoadingAccounts(false);
-    }
-  }, [adminToken, authHeaders]);
-
-  const loadToolsData = useCallback(async () => {
-    if (!adminToken) return;
-    try {
-      const [corrRes, excRes, perRes] = await Promise.all([
-        fetch(`${API_BASE}/attendance/admin/corrections`, {
+  const loadPolicy = useCallback(
+    async (force = false) => {
+      if (!adminToken) return;
+      if (
+        !force &&
+        Date.now() - (lastFetchedRef.current.policy ?? 0) < 30_000
+      ) {
+        return;
+      }
+      if (inFlightRef.current.has('policy')) return;
+      inFlightRef.current.add('policy');
+      try {
+        const res = await fetch(`${API_BASE}/settings/attendance`, {
           headers: authHeaders(adminToken),
-        }),
-        fetch(
-          `${API_BASE}/attendance/exceptions?period=${exceptionPeriod}`,
-          { headers: authHeaders(adminToken) },
-        ),
-        fetch(`${API_BASE}/attendance/admin/periods`, {
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as AttendancePolicySettings;
+        setPolicy(data);
+        setAllowedIpsText((data.allowedOfficeIps ?? []).join(', '));
+        lastFetchedRef.current.policy = Date.now();
+      } catch {
+        // Ignore
+      } finally {
+        inFlightRef.current.delete('policy');
+      }
+    },
+    [adminToken, authHeaders],
+  );
+
+  const loadAccounts = useCallback(
+    async (options?: { background?: boolean; force?: boolean }) => {
+      if (!adminToken) return;
+      const now = Date.now();
+      if (
+        !options?.force &&
+        now - (lastFetchedRef.current.accounts ?? 0) < 15_000
+      ) {
+        return;
+      }
+      if (inFlightRef.current.has('accounts')) return;
+      inFlightRef.current.add('accounts');
+      if (!options?.background) setLoadingAccounts(true);
+      try {
+        const res = await fetch(`${API_BASE}/users`, {
           headers: authHeaders(adminToken),
-        }),
-      ]);
+        });
+        if (res.status === 401) {
+          setAdminToken(null);
+          setBanner({
+            kind: 'error',
+            text: 'Admin session expired or invalid. Please sign in again.',
+          });
+          return;
+        }
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as {
+            message?: string | string[];
+          } | null;
+          const msg = Array.isArray(errBody?.message)
+            ? errBody?.message.join(', ')
+            : errBody?.message;
+          throw new Error(
+            msg ?? `Could not load staff accounts & registrations (${res.status}).`,
+          );
+        }
+        const data = (await res.json()) as StaffAccountRow[];
+        setAccounts(data);
+        try {
+          window.sessionStorage.setItem(
+            'paylo_admin_accounts',
+            JSON.stringify(data),
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        lastFetchedRef.current.accounts = Date.now();
+      } catch (err) {
+        if (!options?.background) {
+          setBanner({
+            kind: 'error',
+            text:
+              err instanceof Error
+                ? err.message
+                : 'Could not load staff accounts & registrations.',
+          });
+        }
+      } finally {
+        inFlightRef.current.delete('accounts');
+        if (!options?.background) setLoadingAccounts(false);
+      }
+    },
+    [adminToken, authHeaders],
+  );
 
-      if (corrRes.ok) {
-        const d = (await corrRes.json()) as { corrections: CorrectionRow[] };
-        setCorrections(d.corrections);
+  const loadToolsData = useCallback(
+    async (force = false) => {
+      if (!adminToken) return;
+      const cacheKey = `tools:${exceptionPeriod}`;
+      if (
+        !force &&
+        Date.now() - (lastFetchedRef.current[cacheKey] ?? 0) < 20_000
+      ) {
+        return;
       }
-      if (excRes.ok) {
-        setExceptions((await excRes.json()) as ExceptionReportData);
-      }
-      if (perRes.ok) {
-        const d = (await perRes.json()) as { periods: PayrollPeriodRow[] };
-        setPeriods(d.periods);
-      }
-    } catch {
-      setBanner({
-        kind: 'error',
-        text: 'Could not load corrections, exceptions, or periods.',
-      });
-    }
-  }, [adminToken, authHeaders, exceptionPeriod]);
+      if (inFlightRef.current.has('tools')) return;
+      inFlightRef.current.add('tools');
+      try {
+        const [corrRes, excRes, perRes] = await Promise.all([
+          fetch(`${API_BASE}/attendance/admin/corrections`, {
+            headers: authHeaders(adminToken),
+          }),
+          fetch(
+            `${API_BASE}/attendance/exceptions?period=${exceptionPeriod}`,
+            { headers: authHeaders(adminToken) },
+          ),
+          fetch(`${API_BASE}/attendance/admin/periods`, {
+            headers: authHeaders(adminToken),
+          }),
+        ]);
 
+        if (corrRes.ok) {
+          const d = (await corrRes.json()) as { corrections: CorrectionRow[] };
+          setCorrections(d.corrections);
+        }
+        if (excRes.ok) {
+          setExceptions((await excRes.json()) as ExceptionReportData);
+        }
+        if (perRes.ok) {
+          const d = (await perRes.json()) as { periods: PayrollPeriodRow[] };
+          setPeriods(d.periods);
+        }
+        lastFetchedRef.current[cacheKey] = Date.now();
+      } catch {
+        setBanner({
+          kind: 'error',
+          text: 'Could not load corrections, exceptions, or periods.',
+        });
+      } finally {
+        inFlightRef.current.delete('tools');
+      }
+    },
+    [adminToken, authHeaders, exceptionPeriod],
+  );
+
+  // Initial load for active staff & pending badge count once token is ready
   useEffect(() => {
     if (!adminToken) return;
-    void loadActiveStaff();
-    void loadAccounts();
+    void Promise.all([
+      loadActiveStaff({ background: Boolean(activeStaff) }),
+      loadAccounts({ background: accounts.length > 0 }),
+    ]);
+  }, [adminToken, loadActiveStaff, loadAccounts]);
 
-    // Auto-refresh live staff & pending registrations every 10s only while tab is visible
-    const refreshTimer = window.setInterval(() => {
+  // Tab-scoped background polling (25s, silent SWR) only for live tabs while visible
+  useEffect(() => {
+    if (!adminToken) return;
+    if (activeTab !== 'staff' && activeTab !== 'accounts') return;
+
+    const pollActiveTab = () => {
       if (document.visibilityState !== 'visible') return;
-      void loadActiveStaff();
-      void loadAccounts();
-    }, 10_000);
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void loadActiveStaff();
-        void loadAccounts();
+      if (activeTab === 'staff') {
+        void loadActiveStaff({ background: true, force: true });
+      } else if (activeTab === 'accounts') {
+        void loadAccounts({ background: true, force: true });
       }
     };
-    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    const refreshTimer = window.setInterval(pollActiveTab, 25_000);
+    document.addEventListener('visibilitychange', pollActiveTab);
 
     return () => {
       window.clearInterval(refreshTimer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('visibilitychange', pollActiveTab);
     };
-  }, [adminToken, loadActiveStaff, loadAccounts]);
+  }, [adminToken, activeTab, loadActiveStaff, loadAccounts]);
 
+  // Lazy-load tab data on demand (served from cache if fresh)
   useEffect(() => {
     if (!adminToken) return;
+    if (activeTab === 'staff') void loadActiveStaff({ background: Boolean(activeStaff) });
+    if (activeTab === 'accounts') void loadAccounts({ background: accounts.length > 0 });
     if (activeTab === 'records') void loadRecords();
     if (activeTab === 'settings') void loadPolicy();
     if (activeTab === 'tools') void loadToolsData();
-  }, [adminToken, activeTab, loadRecords, loadPolicy, loadToolsData]);
+  }, [
+    adminToken,
+    activeTab,
+    loadActiveStaff,
+    loadAccounts,
+    loadRecords,
+    loadPolicy,
+    loadToolsData,
+  ]);
 
   const pendingAccounts = useMemo(
     () => accounts.filter((a) => a.registrationStatus === 'PENDING'),
@@ -502,6 +710,7 @@ export function AdminPage({
     e.preventDefault();
     if (!adminToken || !policy) return;
     setSavingPolicy(true);
+    setBusyMessage('Saving attendance & QR security policies...');
     setBanner(null);
     try {
       const allowedOfficeIps = allowedIpsText
@@ -541,6 +750,7 @@ export function AdminPage({
       });
     } finally {
       setSavingPolicy(false);
+      setBusyMessage(null);
     }
   };
 
@@ -570,6 +780,9 @@ export function AdminPage({
     e.preventDefault();
     if (!adminToken || !editTarget) return;
     setSavingTimeEdit(true);
+    setBusyMessage(
+      `Saving time adjustment for ${editTarget.employeeCode} (${editTarget.workDate})...`,
+    );
     setBanner(null);
     try {
       const res = await fetch(`${API_BASE}/attendance/admin/records/override`, {
@@ -620,7 +833,7 @@ export function AdminPage({
         text: `Updated ${editTarget.employeeCode} (${editTarget.workDate}): ${greenNote}`,
       });
       setEditTarget(null);
-      void loadActiveStaff();
+      void loadActiveStaff({ force: true });
       void loadRecords();
     } catch {
       setBanner({
@@ -629,11 +842,15 @@ export function AdminPage({
       });
     } finally {
       setSavingTimeEdit(false);
+      setBusyMessage(null);
     }
   };
 
   const handleApproveRegistration = async (account: StaffAccountRow) => {
     if (!adminToken) return;
+    setBusyMessage(
+      `Approving registration for ${account.employee?.employeeCode ?? account.email}...`,
+    );
     try {
       const res = await fetch(
         `${API_BASE}/users/${account.id}/approve-registration`,
@@ -657,15 +874,20 @@ export function AdminPage({
         kind: 'ok',
         text: `Approved registration for ${account.employee?.employeeCode ?? account.email}. They can now sign in on mobile.`,
       });
-      void loadAccounts();
-      void loadActiveStaff();
+      void loadAccounts({ force: true });
+      void loadActiveStaff({ force: true });
     } catch {
       setBanner({ kind: 'error', text: 'Failed to approve registration.' });
+    } finally {
+      setBusyMessage(null);
     }
   };
 
   const handleRejectRegistration = async (account: StaffAccountRow) => {
     if (!adminToken) return;
+    setBusyMessage(
+      `Rejecting registration for ${account.employee?.employeeCode ?? account.email}...`,
+    );
     try {
       const res = await fetch(
         `${API_BASE}/users/${account.id}/reject-registration`,
@@ -689,15 +911,20 @@ export function AdminPage({
         kind: 'ok',
         text: `Rejected registration for ${account.employee?.employeeCode ?? account.email}.`,
       });
-      void loadAccounts();
+      void loadAccounts({ force: true });
     } catch {
       setBanner({ kind: 'error', text: 'Failed to reject registration.' });
+    } finally {
+      setBusyMessage(null);
     }
   };
 
   const handleConfirmDeleteAccount = async () => {
     if (!adminToken || !deleteTarget) return;
     setDeletingAccount(true);
+    setBusyMessage(
+      `Deleting account ${deleteTarget.employee?.employeeCode ?? deleteTarget.email}...`,
+    );
     try {
       const res = await fetch(`${API_BASE}/users/${deleteTarget.id}`, {
         method: 'DELETE',
@@ -718,18 +945,20 @@ export function AdminPage({
         text: `Deleted account ${deleteTarget.employee?.employeeCode ?? deleteTarget.email} (recorded in Audit Log).`,
       });
       setDeleteTarget(null);
-      void loadAccounts();
-      void loadActiveStaff();
+      void loadAccounts({ force: true });
+      void loadActiveStaff({ force: true });
       void loadRecords();
     } catch {
       setBanner({ kind: 'error', text: 'Network error while deleting account.' });
     } finally {
       setDeletingAccount(false);
+      setBusyMessage(null);
     }
   };
 
   const handleApproveRecord = async (recordId: string) => {
     if (!adminToken) return;
+    setBusyMessage('Approving attendance record...');
     try {
       const res = await fetch(
         `${API_BASE}/attendance/records/${recordId}/approve`,
@@ -754,9 +983,11 @@ export function AdminPage({
         text: 'Attendance record approved and employee notified.',
       });
       void loadRecords();
-      void loadActiveStaff();
+      void loadActiveStaff({ force: true });
     } catch {
       setBanner({ kind: 'error', text: 'Failed to approve record.' });
+    } finally {
+      setBusyMessage(null);
     }
   };
 
@@ -765,6 +996,11 @@ export function AdminPage({
     decision: 'APPROVED' | 'REJECTED',
   ) => {
     if (!adminToken) return;
+    setBusyMessage(
+      decision === 'APPROVED'
+        ? 'Approving attendance correction...'
+        : 'Rejecting attendance correction...',
+    );
     try {
       const res = await fetch(
         `${API_BASE}/attendance/corrections/${id}/review`,
@@ -791,16 +1027,19 @@ export function AdminPage({
         kind: 'ok',
         text: `Correction ${decision.toLowerCase()} — audit log updated & employee notified.`,
       });
-      void loadToolsData();
+      void loadToolsData(true);
       void loadRecords();
     } catch {
       setBanner({ kind: 'error', text: 'Failed to review correction.' });
+    } finally {
+      setBusyMessage(null);
     }
   };
 
   const handleRunAutoClose = async () => {
     if (!adminToken) return;
     setRunningAutoClose(true);
+    setBusyMessage('Running missing time-out auto-close job...');
     try {
       const res = await fetch(`${API_BASE}/attendance/auto-close-missing`, {
         method: 'POST',
@@ -821,13 +1060,14 @@ export function AdminPage({
         kind: 'ok',
         text: `Missing time-out auto-close completed: ${data?.closedCount ?? 0} open record(s) closed for supervisor review.`,
       });
-      void loadActiveStaff();
+      void loadActiveStaff({ force: true });
       void loadRecords();
-      void loadToolsData();
+      void loadToolsData(true);
     } catch {
       setBanner({ kind: 'error', text: 'Could not run auto-close job.' });
     } finally {
       setRunningAutoClose(false);
+      setBusyMessage(null);
     }
   };
 
@@ -842,6 +1082,11 @@ export function AdminPage({
       ? { reason: 'Reopened by Admin from Web Admin Console' }
       : {};
 
+    setBusyMessage(
+      isLocked
+        ? `Reopening payroll period ${period.code}...`
+        : `Locking attendance totals for ${period.code}...`,
+    );
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -864,14 +1109,113 @@ export function AdminPage({
           ? `Reopened period ${period.code} (audit logged).`
           : `Locked attendance totals for period ${period.code}.`,
       });
-      void loadToolsData();
+      void loadToolsData(true);
     } catch {
       setBanner({ kind: 'error', text: 'Failed to update period lock.' });
+    } finally {
+      setBusyMessage(null);
     }
   };
 
+  if (!adminToken) {
+    return (
+      <section className="mx-auto max-w-lg rounded-card border border-border bg-surface p-8 shadow-paylo">
+        <p className="text-xs font-bold uppercase tracking-wide text-royal">
+          Admin Console Authentication
+        </p>
+        <h2 className="mt-1 text-2xl font-extrabold text-ink">
+          Sign in to Admin Console
+        </h2>
+        <p className="mt-2 text-sm text-muted">
+          Enter your administrator employee code and PIN to access live staff
+          attendance, records, and payroll approvals.
+        </p>
+
+        {banner && (
+          <div
+            role={banner.kind === 'error' ? 'alert' : 'status'}
+            className={`mt-4 rounded-input px-4 py-3 text-sm font-semibold ${
+              banner.kind === 'error'
+                ? 'bg-error-bg text-error-fg'
+                : 'bg-paid-bg text-paid-fg'
+            }`}
+          >
+            {banner.text}
+          </div>
+        )}
+
+        <form onSubmit={(e) => void handleAdminSignIn(e)} className="mt-6 space-y-4">
+          <div>
+            <label
+              htmlFor="admin-code-input"
+              className="block text-sm font-bold text-ink"
+            >
+              Admin Code
+            </label>
+            <input
+              id="admin-code-input"
+              type="text"
+              autoComplete="username"
+              required
+              value={adminCodeInput}
+              onChange={(e) => setAdminCodeInput(e.target.value)}
+              placeholder="e.g. ADM-001"
+              className="mt-1.5 h-11 w-full rounded-input border border-border bg-bg px-3.5 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-pin-input"
+              className="block text-sm font-bold text-ink"
+            >
+              Admin PIN
+            </label>
+            <input
+              id="admin-pin-input"
+              type="password"
+              inputMode="numeric"
+              autoComplete="current-password"
+              required
+              value={adminPinInput}
+              onChange={(e) => setAdminPinInput(e.target.value)}
+              placeholder="Enter 4–6 digit Admin PIN"
+              className="mt-1.5 h-11 w-full rounded-input border border-border bg-bg px-3.5 text-base tabular-nums text-ink focus:border-royal focus:bg-surface focus:outline-none"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={connectingAdmin}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-btn bg-navy px-5 text-base font-bold text-white transition hover:brightness-110 disabled:opacity-60"
+          >
+            {connectingAdmin && <SpinnerIcon />}
+            {connectingAdmin ? 'Signing in...' : 'Sign in to Admin'}
+          </button>
+        </form>
+      </section>
+    );
+  }
+
   return (
     <div className="space-y-6">
+      {/* Global Action Loading Popup Overlay */}
+      {busyMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-navy/35 px-4 backdrop-blur-[2px]"
+        >
+          <div className="flex items-center gap-4 rounded-card border border-border bg-surface px-7 py-5 shadow-paylo">
+            <SpinnerIcon className="h-6 w-6 shrink-0 text-royal" />
+            <div>
+              <p className="text-base font-bold text-ink">{busyMessage}</p>
+              <p className="text-sm text-muted">Please wait a moment…</p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header & Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-border bg-surface p-5 shadow-paylo">
         <div>
@@ -879,20 +1223,6 @@ export function AdminPage({
             <p className="text-xs font-bold uppercase tracking-wide text-royal">
               Live Admin Console &middot; {currentEmployeeCode}
             </p>
-            {!adminToken && (
-              <span className="inline-flex items-center gap-2 rounded-full bg-bg px-2.5 py-0.5 text-xs font-semibold text-muted">
-                {connectingAdmin ? 'Connecting API...' : 'Offline'}
-                {!connectingAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => void connectAdminSession()}
-                    className="font-bold text-royal underline"
-                  >
-                    Retry
-                  </button>
-                )}
-              </span>
-            )}
           </div>
           <h2 className="mt-0.5 text-xl font-extrabold text-ink">
             Attendance Operations, Records &amp; Policy Controls
@@ -959,7 +1289,7 @@ export function AdminPage({
             <div className="rounded-card border border-border bg-surface p-5 shadow-paylo">
               <p className="text-sm font-semibold text-muted">Active Staff</p>
               <p className="mt-1 text-3xl font-extrabold tabular-nums text-ink">
-                {activeStaff?.summary.totalStaff ?? 0}
+                {activeStaff?.summary.totalStaff ?? '—'}
               </p>
             </div>
             <div className="rounded-card border border-border bg-surface p-5 shadow-paylo">
@@ -967,7 +1297,7 @@ export function AdminPage({
                 Currently Timed In
               </p>
               <p className="mt-1 text-3xl font-extrabold tabular-nums text-success-fg">
-                {activeStaff?.summary.timedInCount ?? 0}
+                {activeStaff?.summary.timedInCount ?? '—'}
               </p>
             </div>
             <div className="rounded-card border border-border bg-surface p-5 shadow-paylo">
@@ -975,7 +1305,7 @@ export function AdminPage({
                 Timed Out Today
               </p>
               <p className="mt-1 text-3xl font-extrabold tabular-nums text-royal">
-                {activeStaff?.summary.timedOutCount ?? 0}
+                {activeStaff?.summary.timedOutCount ?? '—'}
               </p>
             </div>
             <div className="rounded-card border border-border bg-surface p-5 shadow-paylo">
@@ -983,7 +1313,7 @@ export function AdminPage({
                 Flagged / Needs Review
               </p>
               <p className="mt-1 text-3xl font-extrabold tabular-nums text-warning-fg">
-                {activeStaff?.summary.flaggedCount ?? 0}
+                {activeStaff?.summary.flaggedCount ?? '—'}
               </p>
             </div>
           </div>
@@ -992,8 +1322,13 @@ export function AdminPage({
           <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
             <div className="flex flex-wrap items-center justify-between gap-3 p-5">
               <div>
-                <h3 className="text-lg font-bold text-ink">
-                  Live Staff Status ({activeStaff?.workDate ?? 'Today'})
+                <h3 className="text-lg font-bold tabular-nums text-ink">
+                  Live Staff Status (
+                  {activeStaff?.workDate ??
+                    new Intl.DateTimeFormat('en-CA', {
+                      timeZone: 'Asia/Manila',
+                    }).format(new Date())}
+                  )
                 </h3>
                 <p className="text-sm text-muted">
                   Real-time Time In / Time Out status across all active staff.
@@ -1002,10 +1337,11 @@ export function AdminPage({
               </div>
               <button
                 type="button"
-                onClick={() => void loadActiveStaff()}
+                onClick={() => void loadActiveStaff({ force: true })}
                 disabled={loadingStaff}
-                className="h-10 rounded-btn bg-navy px-4 text-sm font-bold text-white hover:brightness-110 disabled:opacity-60"
+                className="inline-flex h-10 min-w-[124px] items-center justify-center gap-2 rounded-btn bg-navy px-4 text-sm font-bold text-white hover:brightness-110 disabled:opacity-60"
               >
+                {loadingStaff && <SpinnerIcon />}
                 {loadingStaff ? 'Refreshing...' : 'Refresh'}
               </button>
             </div>
@@ -1421,9 +1757,9 @@ export function AdminPage({
               </div>
               <button
                 type="button"
-                onClick={() => void loadAccounts()}
+                onClick={() => void loadAccounts({ force: true })}
                 disabled={loadingAccounts}
-                className="h-10 rounded-btn bg-navy px-4 text-sm font-bold text-white hover:brightness-110 disabled:opacity-60"
+                className="h-10 min-w-[116px] rounded-btn bg-navy px-4 text-sm font-bold text-white hover:brightness-110 disabled:opacity-60"
               >
                 {loadingAccounts ? 'Refreshing...' : 'Refresh'}
               </button>
@@ -1991,7 +2327,7 @@ export function AdminPage({
               </h3>
               <button
                 type="button"
-                onClick={() => void loadToolsData()}
+                onClick={() => void loadToolsData(true)}
                 className="text-sm font-bold text-royal hover:underline"
               >
                 Refresh

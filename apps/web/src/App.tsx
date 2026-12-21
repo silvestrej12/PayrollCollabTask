@@ -505,7 +505,6 @@ export function App() {
               <AdminPage
                 accessToken={session.accessToken}
                 currentEmployeeCode={session.employeeCode}
-                autoUnlock
                 onAdminAuthenticated={handleAdminAuthenticated}
               />
             </Suspense>
