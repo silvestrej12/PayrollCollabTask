@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { SignedInSession } from '../components/ClockInOutCard';
 import { StaffRole } from '../types/auth';
 
@@ -463,7 +463,6 @@ export function AdminPage({
   useEffect(() => {
     if (!adminToken) return;
     void loadActiveStaff();
-    void loadPolicy();
     void loadAccounts();
 
     // Auto-refresh live staff & pending registrations every 10s only while tab is visible
@@ -485,14 +484,19 @@ export function AdminPage({
       window.clearInterval(refreshTimer);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [adminToken, loadActiveStaff, loadPolicy, loadAccounts]);
+  }, [adminToken, loadActiveStaff, loadAccounts]);
 
   useEffect(() => {
     if (!adminToken) return;
     if (activeTab === 'records') void loadRecords();
-    if (activeTab === 'accounts') void loadAccounts();
+    if (activeTab === 'settings') void loadPolicy();
     if (activeTab === 'tools') void loadToolsData();
-  }, [adminToken, activeTab, loadRecords, loadAccounts, loadToolsData]);
+  }, [adminToken, activeTab, loadRecords, loadPolicy, loadToolsData]);
+
+  const pendingAccounts = useMemo(
+    () => accounts.filter((a) => a.registrationStatus === 'PENDING'),
+    [accounts],
+  );
 
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -868,30 +872,28 @@ export function AdminPage({
 
   return (
     <div className="space-y-6">
-      {!adminToken && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-surface px-5 py-3.5 text-sm shadow-paylo">
-          <span className="font-semibold text-muted">
-            {connectingAdmin
-              ? 'Connecting to Admin API...'
-              : 'Admin API session not connected yet.'}
-          </span>
-          {!connectingAdmin && (
-            <button
-              type="button"
-              onClick={() => void connectAdminSession()}
-              className="rounded-btn bg-navy px-4 py-1.5 text-xs font-bold text-white"
-            >
-              Retry Connection
-            </button>
-          )}
-        </div>
-      )}
       {/* Header & Sub-navigation */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-card border border-border bg-surface p-5 shadow-paylo">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wide text-royal">
-            Live Admin Console &middot; {currentEmployeeCode}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs font-bold uppercase tracking-wide text-royal">
+              Live Admin Console &middot; {currentEmployeeCode}
+            </p>
+            {!adminToken && (
+              <span className="inline-flex items-center gap-2 rounded-full bg-bg px-2.5 py-0.5 text-xs font-semibold text-muted">
+                {connectingAdmin ? 'Connecting API...' : 'Offline'}
+                {!connectingAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void connectAdminSession()}
+                    className="font-bold text-royal underline"
+                  >
+                    Retry
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
           <h2 className="mt-0.5 text-xl font-extrabold text-ink">
             Attendance Operations, Records &amp; Policy Controls
           </h2>
@@ -905,9 +907,8 @@ export function AdminPage({
               [
                 'accounts',
                 `Approvals & Accounts${
-                  accounts.filter((a) => a.registrationStatus === 'PENDING')
-                    .length > 0
-                    ? ` (${accounts.filter((a) => a.registrationStatus === 'PENDING').length})`
+                  pendingAccounts.length > 0
+                    ? ` (${pendingAccounts.length})`
                     : ''
                 }`,
               ],
@@ -930,74 +931,6 @@ export function AdminPage({
           ))}
         </div>
       </div>
-
-      {/* Prominent Pending Mobile Registration Approvals Banner (visible on all Admin tabs) */}
-      {accounts.filter((a) => a.registrationStatus === 'PENDING').length > 0 && (
-        <section className="rounded-card border-2 border-amber-400/60 bg-pending-bg p-5 shadow-paylo">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-extrabold uppercase tracking-wide text-pending-fg">
-                Action Required &bull; Mobile Account Approvals
-              </p>
-              <h3 className="mt-0.5 text-lg font-extrabold text-ink">
-                {
-                  accounts.filter((a) => a.registrationStatus === 'PENDING')
-                    .length
-                }{' '}
-                Pending Mobile Registration(s)
-              </h3>
-            </div>
-            {activeTab !== 'accounts' && (
-              <button
-                type="button"
-                onClick={() => setActiveTab('accounts')}
-                className="h-9 rounded-btn bg-navy px-4 text-xs font-bold text-white"
-              >
-                Open Approvals &amp; Accounts
-              </button>
-            )}
-          </div>
-
-          <div className="mt-3 divide-y divide-border rounded-input border border-border bg-surface">
-            {accounts
-              .filter((a) => a.registrationStatus === 'PENDING')
-              .map((acc) => (
-                <div
-                  key={acc.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
-                >
-                  <div>
-                    <p className="text-sm font-bold text-ink">
-                      {acc.employee
-                        ? `${acc.employee.firstName} ${acc.employee.lastName} (${acc.employee.employeeCode})`
-                        : acc.email}
-                    </p>
-                    <p className="text-xs text-muted">
-                      {acc.email} &middot; Registered{' '}
-                      {formatDateOnly(acc.createdAt)}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleApproveRegistration(acc)}
-                      className="rounded-btn bg-violet px-4 py-1.5 text-xs font-extrabold text-violet-ink hover:brightness-95"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleRejectRegistration(acc)}
-                      className="rounded-btn bg-error-bg px-4 py-1.5 text-xs font-bold text-error-fg hover:brightness-95"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                </div>
-              ))}
-          </div>
-        </section>
-      )}
 
       {banner && (
         <div
@@ -1033,7 +966,7 @@ export function AdminPage({
               <p className="text-sm font-semibold text-muted">
                 Currently Timed In
               </p>
-              <p className="mt-1 text-3xl font-extrabold tabular-nums text-emerald-600">
+              <p className="mt-1 text-3xl font-extrabold tabular-nums text-success-fg">
                 {activeStaff?.summary.timedInCount ?? 0}
               </p>
             </div>
@@ -1049,7 +982,7 @@ export function AdminPage({
               <p className="text-sm font-semibold text-muted">
                 Flagged / Needs Review
               </p>
-              <p className="mt-1 text-3xl font-extrabold tabular-nums text-amber-600">
+              <p className="mt-1 text-3xl font-extrabold tabular-nums text-warning-fg">
                 {activeStaff?.summary.flaggedCount ?? 0}
               </p>
             </div>
@@ -1198,6 +1131,66 @@ export function AdminPage({
               </table>
             </div>
           </section>
+
+          {/* Pending Mobile Registration Approvals (placed below Active Staff to avoid above-the-fold CLS) */}
+          {pendingAccounts.length > 0 && (
+            <section className="rounded-card border-2 border-amber-400/60 bg-pending-bg p-5 shadow-paylo">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-wide text-pending-fg">
+                    Action Required &bull; Mobile Account Approvals
+                  </p>
+                  <h3 className="mt-0.5 text-lg font-extrabold text-ink">
+                    {pendingAccounts.length} Pending Mobile Registration(s)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('accounts')}
+                  className="h-9 rounded-btn bg-navy px-4 text-xs font-bold text-white"
+                >
+                  Open Approvals &amp; Accounts
+                </button>
+              </div>
+
+              <div className="mt-3 divide-y divide-border rounded-input border border-border bg-surface">
+                {pendingAccounts.map((acc) => (
+                  <div
+                    key={acc.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-ink">
+                        {acc.employee
+                          ? `${acc.employee.firstName} ${acc.employee.lastName} (${acc.employee.employeeCode})`
+                          : acc.email}
+                      </p>
+                      <p className="text-xs text-muted">
+                        {acc.email} &middot; Registered{' '}
+                        {formatDateOnly(acc.createdAt)}
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleApproveRegistration(acc)}
+                        className="rounded-btn bg-violet px-4 py-1.5 text-xs font-extrabold text-violet-ink hover:brightness-95"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleRejectRegistration(acc)}
+                        className="rounded-btn bg-error-bg px-4 py-1.5 text-xs font-bold text-error-fg hover:brightness-95"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
@@ -1207,10 +1200,14 @@ export function AdminPage({
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border p-5">
             <div className="flex flex-wrap items-end gap-3">
               <div>
-                <label className="block text-xs font-bold text-muted">
+                <label
+                  htmlFor="admin-filter-from"
+                  className="block text-xs font-bold text-muted"
+                >
                   From
                 </label>
                 <input
+                  id="admin-filter-from"
                   type="date"
                   value={filterFrom}
                   onChange={(e) => setFilterFrom(e.target.value)}
@@ -1218,8 +1215,14 @@ export function AdminPage({
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-muted">To</label>
+                <label
+                  htmlFor="admin-filter-to"
+                  className="block text-xs font-bold text-muted"
+                >
+                  To
+                </label>
                 <input
+                  id="admin-filter-to"
                   type="date"
                   value={filterTo}
                   onChange={(e) => setFilterTo(e.target.value)}
@@ -1227,10 +1230,14 @@ export function AdminPage({
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-muted">
+                <label
+                  htmlFor="admin-filter-status"
+                  className="block text-xs font-bold text-muted"
+                >
                   Status
                 </label>
                 <select
+                  id="admin-filter-status"
                   value={filterStatus}
                   onChange={(e) => setFilterStatus(e.target.value)}
                   className="mt-1 h-10 rounded-input border border-border bg-bg px-3 text-sm text-ink"
@@ -1246,10 +1253,14 @@ export function AdminPage({
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-bold text-muted">
+                <label
+                  htmlFor="admin-filter-empcode"
+                  className="block text-xs font-bold text-muted"
+                >
                   Employee Code
                 </label>
                 <input
+                  id="admin-filter-empcode"
                   type="text"
                   value={filterEmpCode}
                   onChange={(e) => setFilterEmpCode(e.target.value)}
@@ -1343,7 +1354,7 @@ export function AdminPage({
                             {rec.status}
                           </span>
                           {rec.exceptionFlags.length > 0 && (
-                            <p className="mt-1 text-[11px] font-semibold text-amber-600">
+                            <p className="mt-1 text-xs font-semibold text-warning-fg">
                               {rec.exceptionFlags.join(', ')}
                             </p>
                           )}
@@ -1923,7 +1934,7 @@ export function AdminPage({
                   </div>
                   <div className="rounded-input bg-bg p-3 text-center">
                     <p className="text-xs text-muted">Early Outs</p>
-                    <p className="mt-1 text-2xl font-extrabold text-amber-600">
+                    <p className="mt-1 text-2xl font-extrabold text-warning-fg">
                       {exceptions.counts.earlyOuts}
                     </p>
                   </div>
@@ -1935,13 +1946,13 @@ export function AdminPage({
                   </div>
                   <div className="rounded-input bg-bg p-3 text-center">
                     <p className="text-xs text-muted">Dup/Rejected</p>
-                    <p className="mt-1 text-2xl font-extrabold text-rose-600">
+                    <p className="mt-1 text-2xl font-extrabold text-error-fg">
                       {exceptions.counts.duplicateOrRejectedScans}
                     </p>
                   </div>
                   <div className="rounded-input bg-bg p-3 text-center">
                     <p className="text-xs text-muted">Out Geofence</p>
-                    <p className="mt-1 text-2xl font-extrabold text-rose-600">
+                    <p className="mt-1 text-2xl font-extrabold text-error-fg">
                       {exceptions.counts.outOfGeofenceScans}
                     </p>
                   </div>
@@ -2355,7 +2366,7 @@ export function AdminPage({
                         onClick={() =>
                           setEditTarget({ ...editTarget, timeOut: '' })
                         }
-                        className="text-[11px] font-bold text-royal hover:underline"
+                        className="text-xs font-bold text-royal hover:underline"
                       >
                         Clear
                       </button>

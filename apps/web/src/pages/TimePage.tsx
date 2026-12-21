@@ -1,5 +1,5 @@
-import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useState } from 'react';
+import { AttendanceQrSvg } from '../assets/svg';
 import { AttendanceLogItem, StaffRole } from '../types/auth';
 
 const API_BASE =
@@ -228,7 +228,7 @@ export function TimePage({
             {attendanceQr ? (
               <div className="mt-4 flex flex-col items-center rounded-input border border-border bg-bg p-4">
                 <div className="rounded-xl bg-white p-2">
-                  <QRCodeSVG
+                  <AttendanceQrSvg
                     value={attendanceQr.qrPayload}
                     size={180}
                     level="M"
