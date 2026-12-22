@@ -10,11 +10,25 @@ const AttendanceCalendar = lazy(() =>
     default: m.AttendanceCalendar,
   })),
 );
+const MobilePayslipsPanel = lazy(() =>
+  import('./components/MobilePayslipsPanel').then((m) => ({
+    default: m.MobilePayslipsPanel,
+  })),
+);
 const QrScannerPanel = lazy(() =>
   import('./components/QrScannerPanel').then((m) => ({
     default: m.QrScannerPanel,
   })),
 );
+
+interface MobileNotificationDto {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
+}
 
 type MobileTab = 'authenticator' | 'attendance' | 'payslips' | 'account';
 
@@ -34,35 +48,35 @@ interface MobileProfile {
 
 type FeedbackModalState =
   | {
-      kind: 'time_in';
-      occurredAt: string;
-      lateMinutes?: number;
-    }
+    kind: 'time_in';
+    occurredAt: string;
+    lateMinutes?: number;
+  }
   | {
-      kind: 'time_out';
-      occurredAt: string;
-      isEarlyOut?: boolean;
-      workedMinutes?: number;
-    }
+    kind: 'time_out';
+    occurredAt: string;
+    isEarlyOut?: boolean;
+    workedMinutes?: number;
+  }
   | {
-      kind: 'web_signin';
-      challengeId: string;
-    }
+    kind: 'web_signin';
+    challengeId: string;
+  }
   | {
-      kind: 'cooldown';
-      cooldownMinutes: number;
-      retryAfterSeconds?: number;
-    }
+    kind: 'cooldown';
+    cooldownMinutes: number;
+    retryAfterSeconds?: number;
+  }
   | {
-      kind: 'registered';
-      employeeCode: string;
-      email: string;
-    }
+    kind: 'registered';
+    employeeCode: string;
+    email: string;
+  }
   | {
-      kind: 'error';
-      title: string;
-      message: string;
-    };
+    kind: 'error';
+    title: string;
+    message: string;
+  };
 
 const DEFAULT_API_BASE = (
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api'
@@ -143,15 +157,27 @@ function extractChallengeId(raw: string): string | null {
   return trimmed;
 }
 
+function isLocalhostUrl(url: string): boolean {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(url.trim());
+}
+
+function getInitialApiBase(): string {
+  const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
+  if (!saved) return DEFAULT_API_BASE;
+  const normalized = normalizeApiBase(saved);
+  // If a previous build cached localhost on a phone, prefer the new LAN/HTTPS default
+  if (isLocalhostUrl(normalized) && !isLocalhostUrl(DEFAULT_API_BASE)) {
+    window.localStorage.setItem(API_BASE_STORAGE_KEY, DEFAULT_API_BASE);
+    return DEFAULT_API_BASE;
+  }
+  return normalized;
+}
+
 export function App() {
-  const [apiBase, setApiBase] = useState<string>(() => {
-    const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
-    return saved ? normalizeApiBase(saved) : DEFAULT_API_BASE;
-  });
-  const [apiBaseDraft, setApiBaseDraft] = useState<string>(() => {
-    const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
-    return saved ? normalizeApiBase(saved) : DEFAULT_API_BASE;
-  });
+  const [apiBase, setApiBase] = useState<string>(() => getInitialApiBase());
+  const [apiBaseDraft, setApiBaseDraft] = useState<string>(() =>
+    getInitialApiBase(),
+  );
   const [showServerConfig, setShowServerConfig] = useState(false);
 
   const [token, setToken] = useState<string | null>(() =>
@@ -199,6 +225,37 @@ export function App() {
   const [feedbackModal, setFeedbackModal] = useState<FeedbackModalState | null>(
     null,
   );
+  const [notifications, setNotifications] = useState<MobileNotificationDto[]>(
+    [],
+  );
+  const [showNotifications, setShowNotifications] = useState(false);
+
+  const loadNotifications = useCallback(
+    async (authToken: string) => {
+      try {
+        const res = await fetch(`${apiBase}/attendance/notifications`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as MobileNotificationDto[];
+        setNotifications(Array.isArray(data) ? data : []);
+      } catch {
+        // Ignore offline notification errors
+      }
+    },
+    [apiBase],
+  );
+
+  const handleMarkNotificationRead = async (id: string) => {
+    if (!token) return;
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)),
+    );
+    await fetch(`${apiBase}/attendance/notifications/${id}/read`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => undefined);
+  };
 
   const showErrorModal = useCallback((title: string, message: string) => {
     setApprovalStatus({ kind: 'error', text: message });
@@ -255,8 +312,9 @@ export function App() {
   useEffect(() => {
     if (token) {
       void loadMobileProfile(token);
+      void loadNotifications(token);
     }
-  }, [token, loadMobileProfile]);
+  }, [token, loadMobileProfile, loadNotifications]);
 
   // Live 30-second refreshing OTP derived from this account's real Supabase TOTP secret
   useEffect(() => {
@@ -829,13 +887,12 @@ export function App() {
         ) : (
           <>
             <div
-              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${
-                feedbackModal.kind === 'time_in'
+              className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${feedbackModal.kind === 'time_in'
                   ? 'bg-paid-bg text-paid-fg'
                   : feedbackModal.isEarlyOut
                     ? 'bg-pending-bg text-pending-fg'
                     : 'bg-violet-100 text-violet-strong'
-              }`}
+                }`}
               aria-hidden="true"
             >
               <svg
@@ -969,11 +1026,10 @@ export function App() {
                   setAuthScreenMode('login');
                   setLoginError(null);
                 }}
-                className={`h-9 rounded-[8px] text-sm font-bold transition ${
-                  authScreenMode === 'login'
+                className={`h-9 rounded-[8px] text-sm font-bold transition ${authScreenMode === 'login'
                     ? 'bg-royal text-white shadow-sm'
                     : 'text-muted hover:text-ink'
-                }`}
+                  }`}
               >
                 Sign In
               </button>
@@ -985,11 +1041,10 @@ export function App() {
                   setPassword('');
                   setLoginError(null);
                 }}
-                className={`h-9 rounded-[8px] text-sm font-bold transition ${
-                  authScreenMode === 'register'
+                className={`h-9 rounded-[8px] text-sm font-bold transition ${authScreenMode === 'register'
                     ? 'bg-royal text-white shadow-sm'
                     : 'text-muted hover:text-ink'
-                }`}
+                  }`}
               >
                 Register
               </button>
@@ -1244,13 +1299,42 @@ export function App() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleMobileSignOut}
-            className="rounded-btn bg-white px-3.5 py-1.5 text-xs font-bold text-navy shadow-sm transition active:scale-95"
-          >
-            Log out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Notifications"
+              onClick={() => {
+                setShowNotifications(true);
+                if (token) void loadNotifications(token);
+              }}
+              className="relative flex h-8 w-8 items-center justify-center rounded-btn bg-white/15 text-white transition active:scale-95"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4"
+              >
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              {notifications.filter((n) => !n.isRead).length > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-error-fg px-1 text-[10px] font-extrabold text-white">
+                  {notifications.filter((n) => !n.isRead).length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleMobileSignOut}
+              className="rounded-btn bg-white px-3.5 py-1.5 text-xs font-bold text-navy shadow-sm transition active:scale-95"
+            >
+              Log out
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1345,11 +1429,10 @@ export function App() {
               {approvalStatus && (
                 <p
                   role={approvalStatus.kind === 'error' ? 'alert' : 'status'}
-                  className={`mt-3 rounded-input px-3.5 py-2.5 text-sm font-semibold ${
-                    approvalStatus.kind === 'error'
+                  className={`mt-3 rounded-input px-3.5 py-2.5 text-sm font-semibold ${approvalStatus.kind === 'error'
                       ? 'bg-error-bg text-error-fg'
                       : 'bg-paid-bg text-paid-fg'
-                  }`}
+                    }`}
                 >
                   {approvalStatus.text}
                 </p>
@@ -1389,81 +1472,15 @@ export function App() {
         )}
 
         {activeTab === 'payslips' && (
-          <div className="space-y-4">
-            {/* Paylo PH v2.1 Equation-Style Payroll Summary Card */}
-            <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
-              <div className="p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wide text-muted">
-                      Dec 1 – 15, 2026 &middot; Semi-monthly
-                    </p>
-                    <h2 className="mt-0.5 text-lg font-extrabold text-ink">
-                      Latest payslip summary
-                    </h2>
-                  </div>
-                  <span className="rounded-full bg-paid-bg px-3 py-1 text-xs font-bold text-paid-fg">
-                    Paid
-                  </span>
-                </div>
-
-                {/* Equation Breakdown: Gross + Bonuses - Deductions */}
-                <div className="mt-4 grid grid-cols-3 gap-2 rounded-input border border-border bg-bg p-3 text-center">
-                  <div>
-                    <p className="text-[11px] font-semibold text-muted">
-                      Gross pay
-                    </p>
-                    <p className="mt-0.5 text-sm font-extrabold tabular-nums text-ink">
-                      ₱20,000.00
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-semibold text-muted">
-                      + Bonuses
-                    </p>
-                    <p className="mt-0.5 text-sm font-extrabold tabular-nums text-[#1d66c2]">
-                      ₱1,200.00
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-semibold text-muted">
-                      − Deductions
-                    </p>
-                    <p className="mt-0.5 text-sm font-extrabold tabular-nums text-error-fg">
-                      ₱2,750.00
-                    </p>
-                  </div>
-                </div>
+          <Suspense
+            fallback={
+              <div className="rounded-card border border-border bg-surface p-6 text-center text-sm font-semibold text-muted">
+                Loading payslips...
               </div>
-
-              {/* Signature #0e529d Net Pay Highlight Card */}
-              <div className="bg-violet-strong px-5 py-5 text-white">
-                <p className="text-xs font-semibold uppercase tracking-wide text-sky-200">
-                  Total net pay
-                </p>
-                <p className="mt-1 text-[34px] font-extrabold leading-[42px] tabular-nums text-white">
-                  ₱18,450.00
-                </p>
-                <button
-                  type="button"
-                  className="mt-4 h-[46px] w-full rounded-btn bg-white px-4 text-sm font-extrabold text-navy shadow-sm transition active:scale-[0.98]"
-                >
-                  Download payslip
-                </button>
-              </div>
-            </section>
-
-            <section className="rounded-card border border-border bg-surface p-5 shadow-paylo">
-              <h2 className="text-base font-bold text-ink">
-                Statutory deductions included
-              </h2>
-              <p className="mt-1 text-sm leading-6 text-muted">
-                Semi-monthly payslips include exact centavo computations for
-                SSS, PhilHealth, Pag-IBIG, and BIR withholding tax once approved
-                by Admin.
-              </p>
-            </section>
-          </div>
+            }
+          >
+            <MobilePayslipsPanel apiBase={apiBase} token={token} />
+          </Suspense>
         )}
         {activeTab === 'account' && (
           <div className="space-y-4">
@@ -1539,9 +1556,8 @@ export function App() {
               type="button"
               aria-current={isActive ? 'page' : undefined}
               onClick={() => setActiveTab(tab)}
-              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-bold transition active:scale-95 ${
-                isActive ? 'text-royal' : 'text-muted'
-              }`}
+              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-bold transition active:scale-95 ${isActive ? 'text-royal' : 'text-muted'
+                }`}
             >
               <span>{label}</span>
               {isActive && (
@@ -1601,9 +1617,8 @@ export function App() {
               type="button"
               aria-current={isActive ? 'page' : undefined}
               onClick={() => setActiveTab(tab)}
-              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-bold transition active:scale-95 ${
-                isActive ? 'text-royal' : 'text-muted'
-              }`}
+              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-bold transition active:scale-95 ${isActive ? 'text-royal' : 'text-muted'
+                }`}
             >
               <span>{label}</span>
               {isActive && (
@@ -1616,6 +1631,69 @@ export function App() {
           );
         })}
       </nav>
+
+      {showNotifications && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Notifications"
+          onClick={() => setShowNotifications(false)}
+          className="fixed inset-0 z-[90] flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:px-5"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[78dvh] w-full max-w-md overflow-y-auto rounded-t-card border border-border bg-surface p-5 text-ink shadow-2xl sm:rounded-card"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+              <h2 className="text-base font-extrabold text-ink">
+                Notifications
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowNotifications(false)}
+                className="text-xs font-bold text-royal"
+              >
+                Close
+              </button>
+            </div>
+
+            {notifications.length === 0 ? (
+              <p className="py-6 text-center text-sm text-muted">
+                No notifications yet.
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2.5">
+                {notifications.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => void handleMarkNotificationRead(item.id)}
+                    className={`w-full rounded-input border p-3 text-left transition ${item.isRead
+                        ? 'border-border bg-bg opacity-80'
+                        : 'border-royal bg-violet-50'
+                      }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-extrabold text-ink">
+                        {item.title}
+                      </p>
+                      {!item.isRead && (
+                        <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-royal" />
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-muted">{item.message}</p>
+                    <p className="mt-1 text-[10px] font-semibold text-muted">
+                      {manilaDateFormatter.format(new Date(item.createdAt))}{' '}
+                      &middot;{' '}
+                      {manilaTimeFormatter.format(new Date(item.createdAt))}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {feedbackModalElement}
     </div>

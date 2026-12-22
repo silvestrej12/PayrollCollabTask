@@ -17,12 +17,41 @@ interface AttendanceRecordDto {
   status?: string | null;
 }
 
+interface AttendanceCorrectionDto {
+  id: string;
+  correctionType: string;
+  workDate: string;
+  requestedTimeIn?: string | null;
+  requestedTimeOut?: string | null;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
+  approvals?: Array<{
+    decision: string;
+    remarks?: string | null;
+    decidedAt: string;
+    approver?: {
+      email: string;
+      employee?: { firstName: string; lastName: string } | null;
+    };
+  }>;
+}
+
+interface AttendanceScanLogDto {
+  id: string;
+  outcome: string;
+  reason?: string | null;
+  occurredAt: string;
+}
+
 interface MyAttendanceResponse {
   timezone: string;
   currentStatus: 'CLOCKED_IN' | 'CLOCKED_OUT';
   latestEvent: AttendanceEventDto | null;
   recentEvents: AttendanceEventDto[];
   records: AttendanceRecordDto[];
+  corrections?: AttendanceCorrectionDto[];
+  scanLogs?: AttendanceScanLogDto[];
 }
 
 type DayStatus = 'completed' | 'partial' | 'absent' | 'none';
@@ -42,6 +71,7 @@ interface AttendanceCalendarProps {
 }
 
 const REQUIRED_SHIFT_MINUTES = 8 * 60; // 8 hours standard PH shift
+const HISTORY_PAGE_SIZE = 5;
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'] as const;
 
 const manilaDateKeyFormatter = new Intl.DateTimeFormat('en-CA', {
@@ -116,6 +146,21 @@ export function AttendanceCalendar({
   const [selectedDay, setSelectedDay] = useState<DayAttendanceSummary | null>(
     null,
   );
+  const [showCorrectionForm, setShowCorrectionForm] = useState(false);
+  const [correctionType, setCorrectionType] = useState<
+    'MISSED_PUNCH' | 'WRONG_PUNCH' | 'OFFICIAL_BUSINESS' | 'WFH' | 'OVERTIME'
+  >('MISSED_PUNCH');
+  const [reqTimeIn, setReqTimeIn] = useState('08:00');
+  const [reqTimeOut, setReqTimeOut] = useState('17:00');
+  const [correctionReason, setCorrectionReason] = useState('');
+  const [submittingCorrection, setSubmittingCorrection] = useState(false);
+  const [correctionFeedback, setCorrectionFeedback] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+  const [historyTab, setHistoryTab] = useState<'requests' | 'scans'>('requests');
+  const [requestsPage, setRequestsPage] = useState(1);
+  const [scansPage, setScansPage] = useState(1);
 
   const loadAttendance = useCallback(async () => {
     setLoading(true);
@@ -138,6 +183,66 @@ export function AttendanceCalendar({
       setLoading(false);
     }
   }, [apiBase, token]);
+
+  const handleSubmitCorrection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedDay || !correctionReason.trim()) return;
+    setSubmittingCorrection(true);
+    setCorrectionFeedback(null);
+
+    try {
+      const payload: Record<string, unknown> = {
+        correctionType,
+        workDate: selectedDay.dateKey,
+        reason: correctionReason.trim(),
+      };
+      if (reqTimeIn) {
+        payload.requestedTimeIn = `${selectedDay.dateKey}T${reqTimeIn}:00+08:00`;
+      }
+      if (reqTimeOut) {
+        payload.requestedTimeOut = `${selectedDay.dateKey}T${reqTimeOut}:00+08:00`;
+      }
+
+      const res = await fetch(`${apiBase}/attendance/corrections`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      const body = (await res.json().catch(() => null)) as {
+        message?: string | string[];
+      } | null;
+
+      if (!res.ok) {
+        const msg = Array.isArray(body?.message)
+          ? body.message.join(', ')
+          : body?.message;
+        setCorrectionFeedback({
+          kind: 'error',
+          text: msg ?? 'Could not submit correction request.',
+        });
+        return;
+      }
+
+      setCorrectionFeedback({
+        kind: 'ok',
+        text: 'Correction submitted for Admin review.',
+      });
+      setCorrectionReason('');
+      setShowCorrectionForm(false);
+      await loadAttendance();
+    } catch {
+      setCorrectionFeedback({
+        kind: 'error',
+        text: 'Offline — could not submit correction.',
+      });
+    } finally {
+      setSubmittingCorrection(false);
+    }
+  };
 
   useEffect(() => {
     void loadAttendance();
@@ -241,6 +346,61 @@ export function AttendanceCalendar({
 
     return map;
   }, [attendanceData]);
+
+  // Index personal history (correction requests & QR scan logs) by Asia/Manila YYYY-MM-DD
+  const historyByDate = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        corrections: AttendanceCorrectionDto[];
+        scanLogs: AttendanceScanLogDto[];
+      }
+    >();
+
+    for (const req of attendanceData?.corrections ?? []) {
+      const key = toManilaDateKey(req.workDate);
+      const entry = map.get(key) ?? { corrections: [], scanLogs: [] };
+      entry.corrections.push(req);
+      map.set(key, entry);
+    }
+
+    for (const log of attendanceData?.scanLogs ?? []) {
+      const key = toManilaDateKey(log.occurredAt);
+      const entry = map.get(key) ?? { corrections: [], scanLogs: [] };
+      entry.scanLogs.push(log);
+      map.set(key, entry);
+    }
+
+    return map;
+  }, [attendanceData]);
+
+  const allCorrections = attendanceData?.corrections ?? [];
+  const allScanLogs = attendanceData?.scanLogs ?? [];
+  const requestsTotalPages = Math.max(
+    1,
+    Math.ceil(allCorrections.length / HISTORY_PAGE_SIZE),
+  );
+  const scansTotalPages = Math.max(
+    1,
+    Math.ceil(allScanLogs.length / HISTORY_PAGE_SIZE),
+  );
+  const safeRequestsPage = Math.min(requestsPage, requestsTotalPages);
+  const safeScansPage = Math.min(scansPage, scansTotalPages);
+  const pagedCorrections = allCorrections.slice(
+    (safeRequestsPage - 1) * HISTORY_PAGE_SIZE,
+    safeRequestsPage * HISTORY_PAGE_SIZE,
+  );
+  const pagedScanLogs = allScanLogs.slice(
+    (safeScansPage - 1) * HISTORY_PAGE_SIZE,
+    safeScansPage * HISTORY_PAGE_SIZE,
+  );
+
+  const selectedDayHistory = selectedDay
+    ? (historyByDate.get(selectedDay.dateKey) ?? {
+        corrections: [],
+        scanLogs: [],
+      })
+    : { corrections: [], scanLogs: [] };
 
   // Build calendar cells for viewYear / viewMonth
   const { cells, completedCount, absentCount, totalMinutes, weekLabel } =
@@ -422,10 +582,15 @@ export function AttendanceCalendar({
             }
 
             const status = cell.summary?.status ?? 'none';
+            const dayHistory = historyByDate.get(cell.dateKey);
+            const hasDayHistory =
+              (dayHistory?.corrections.length ?? 0) > 0 ||
+              (dayHistory?.scanLogs.length ?? 0) > 0;
             const isClickable =
               status === 'completed' ||
               status === 'partial' ||
-              status === 'absent';
+              status === 'absent' ||
+              hasDayHistory;
 
             let circleClass = 'text-ink hover:bg-bg';
             if (status === 'completed') {
@@ -454,16 +619,35 @@ export function AttendanceCalendar({
                   type="button"
                   disabled={!isClickable}
                   onClick={() => {
-                    if (cell.summary) setSelectedDay(cell.summary);
+                    const summary = cell.summary ?? {
+                      dateKey: cell.dateKey!,
+                      status: 'none' as DayStatus,
+                      timeIn: null,
+                      timeOut: null,
+                      workedMinutes: 0,
+                    };
+                    setShowCorrectionForm(false);
+                    setCorrectionFeedback(null);
+                    setSelectedDay(summary);
                   }}
                   aria-label={`${cell.dateKey} ${status}`}
-                  className={`flex h-9 w-9 items-center justify-center rounded-full text-sm transition ${circleClass} ${todayRing} ${
+                  className={`relative flex h-9 w-9 items-center justify-center rounded-full text-sm transition ${circleClass} ${todayRing} ${
                     isClickable
                       ? 'cursor-pointer active:scale-90'
                       : 'cursor-default'
                   }`}
                 >
                   {cell.day}
+                  {hasDayHistory && (
+                    <span
+                      aria-hidden="true"
+                      className={`absolute bottom-0.5 h-1 w-1 rounded-full ${
+                        status === 'none' && !cell.isToday
+                          ? 'bg-royal'
+                          : 'bg-white'
+                      }`}
+                    />
+                  )}
                 </button>
               </div>
             );
@@ -509,7 +693,7 @@ export function AttendanceCalendar({
         </div>
 
         <p className="mt-3 text-center text-xs text-muted">
-          Tap a green day to view exact Time In &amp; Time Out.
+          Tap a marked day to view Time In, Time Out, and personal history.
         </p>
 
         {fetchError && (
@@ -533,7 +717,7 @@ export function AttendanceCalendar({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-card border border-border bg-surface p-6 text-ink shadow-2xl"
+            className="max-h-[85vh] w-full max-w-sm overflow-y-auto rounded-card border border-border bg-surface p-6 text-ink shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -554,16 +738,20 @@ export function AttendanceCalendar({
                     ? 'bg-paid-bg text-paid-fg'
                     : selectedDay.status === 'absent'
                       ? 'bg-error-bg text-error-fg'
-                      : 'bg-pending-bg text-pending-fg'
+                      : selectedDay.status === 'none'
+                        ? 'bg-bg text-muted'
+                        : 'bg-pending-bg text-pending-fg'
                 }`}
               >
                 {selectedDay.status === 'completed'
                   ? 'Completed shift'
                   : selectedDay.status === 'absent'
                     ? 'Absent'
-                    : selectedDay.timeOut
-                      ? 'Undertime'
-                      : 'On shift'}
+                    : selectedDay.status === 'none'
+                      ? 'No shift log'
+                      : selectedDay.timeOut
+                        ? 'Undertime'
+                        : 'On shift'}
               </span>
             </div>
 
@@ -573,8 +761,14 @@ export function AttendanceCalendar({
                   No clock-in recorded for this workday.
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  If you worked this shift, submit an attendance correction on
-                  the website.
+                  If you worked this shift, submit an attendance correction
+                  below for Admin review.
+                </p>
+              </div>
+            ) : selectedDay.status === 'none' ? (
+              <div className="mt-4 rounded-input border border-border bg-bg px-4 py-3 text-center">
+                <p className="text-xs font-semibold text-muted">
+                  No clock-in or clock-out recorded for this date.
                 </p>
               </div>
             ) : (
@@ -614,16 +808,400 @@ export function AttendanceCalendar({
               </div>
             )}
 
+            {/* Personal History Record on This Specific Date */}
+            <div className="mt-4 border-t border-border pt-3.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-extrabold text-ink">
+                  Personal history on this date
+                </p>
+                <span className="text-[11px] font-semibold text-muted">
+                  {selectedDayHistory.corrections.length +
+                    selectedDayHistory.scanLogs.length}{' '}
+                  {selectedDayHistory.corrections.length +
+                    selectedDayHistory.scanLogs.length ===
+                  1
+                    ? 'entry'
+                    : 'entries'}
+                </span>
+              </div>
+
+              {selectedDayHistory.corrections.length === 0 &&
+              selectedDayHistory.scanLogs.length === 0 ? (
+                <p className="mt-2 rounded-input bg-bg px-3 py-2.5 text-xs text-muted">
+                  No correction requests or QR scan logs recorded on this date.
+                </p>
+              ) : (
+                <div className="mt-2 space-y-2.5">
+                  {selectedDayHistory.corrections.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
+                        Correction requests (
+                        {selectedDayHistory.corrections.length})
+                      </p>
+                      {selectedDayHistory.corrections.map((req) => {
+                        const latestReview = req.approvals?.[0];
+                        return (
+                          <div
+                            key={req.id}
+                            className="rounded-input border border-border bg-bg p-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-extrabold text-ink">
+                                {req.correctionType.replace(/_/g, ' ')}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  req.status === 'APPROVED'
+                                    ? 'bg-paid-bg text-paid-fg'
+                                    : req.status === 'REJECTED'
+                                      ? 'bg-error-bg text-error-fg'
+                                      : 'bg-pending-bg text-pending-fg'
+                                }`}
+                              >
+                                {req.status}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-muted">
+                              {req.reason}
+                            </p>
+                            {(req.requestedTimeIn || req.requestedTimeOut) && (
+                              <p className="mt-1 text-[11px] font-medium tabular-nums text-muted">
+                                Requested:{' '}
+                                {req.requestedTimeIn
+                                  ? manilaTimeFormatter.format(
+                                      new Date(req.requestedTimeIn),
+                                    )
+                                  : '--'}{' '}
+                                &rarr;{' '}
+                                {req.requestedTimeOut
+                                  ? manilaTimeFormatter.format(
+                                      new Date(req.requestedTimeOut),
+                                    )
+                                  : '--'}
+                              </p>
+                            )}
+                            {latestReview?.remarks && (
+                              <p className="mt-1 text-[11px] font-semibold text-navy">
+                                Admin note: {latestReview.remarks}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {selectedDayHistory.scanLogs.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-muted">
+                        QR scan logs ({selectedDayHistory.scanLogs.length})
+                      </p>
+                      {selectedDayHistory.scanLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="flex items-center justify-between gap-2 rounded-input border border-border bg-bg px-2.5 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-bold text-ink">
+                              {log.outcome.replace(/_/g, ' ')}
+                            </p>
+                            {log.reason && (
+                              <p className="truncate text-[11px] text-muted">
+                                {log.reason}
+                              </p>
+                            )}
+                          </div>
+                          <span className="shrink-0 font-mono text-[11px] text-muted">
+                            {manilaTimeFormatter.format(
+                              new Date(log.occurredAt),
+                            )}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {correctionFeedback && (
+              <p
+                className={`mt-3 rounded-input px-3 py-2 text-xs font-semibold ${
+                  correctionFeedback.kind === 'error'
+                    ? 'bg-error-bg text-error-fg'
+                    : 'bg-paid-bg text-paid-fg'
+                }`}
+              >
+                {correctionFeedback.text}
+              </p>
+            )}
+
+            {showCorrectionForm ? (
+              <form
+                onSubmit={(e) => void handleSubmitCorrection(e)}
+                className="mt-4 space-y-2.5 rounded-input border border-border bg-bg p-3.5"
+              >
+                <div>
+                  <label className="block text-[11px] font-bold text-muted">
+                    Correction type
+                  </label>
+                  <select
+                    value={correctionType}
+                    onChange={(e) =>
+                      setCorrectionType(
+                        e.target.value as
+                          | 'MISSED_PUNCH'
+                          | 'WRONG_PUNCH'
+                          | 'OFFICIAL_BUSINESS'
+                          | 'WFH'
+                          | 'OVERTIME',
+                      )
+                    }
+                    className="mt-1 h-9 w-full rounded-input border border-border bg-surface px-2.5 text-xs font-semibold text-ink"
+                  >
+                    <option value="MISSED_PUNCH">Missed punch</option>
+                    <option value="WRONG_PUNCH">Wrong punch</option>
+                    <option value="OFFICIAL_BUSINESS">Official business</option>
+                    <option value="WFH">Work from home</option>
+                    <option value="OVERTIME">Overtime</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-muted">
+                      Time In
+                    </label>
+                    <input
+                      type="time"
+                      value={reqTimeIn}
+                      onChange={(e) => setReqTimeIn(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-input border border-border bg-surface px-2 text-xs text-ink"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-muted">
+                      Time Out
+                    </label>
+                    <input
+                      type="time"
+                      value={reqTimeOut}
+                      onChange={(e) => setReqTimeOut(e.target.value)}
+                      className="mt-1 h-9 w-full rounded-input border border-border bg-surface px-2 text-xs text-ink"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-muted">
+                    Reason
+                  </label>
+                  <textarea
+                    required
+                    rows={2}
+                    value={correctionReason}
+                    onChange={(e) => setCorrectionReason(e.target.value)}
+                    placeholder="Explain what happened..."
+                    className="mt-1 w-full rounded-input border border-border bg-surface p-2 text-xs text-ink"
+                  />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCorrectionForm(false)}
+                    className="h-9 flex-1 rounded-btn border border-border bg-surface text-xs font-bold text-ink"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingCorrection}
+                    className="h-9 flex-1 rounded-btn bg-royal text-xs font-extrabold text-white disabled:opacity-60"
+                  >
+                    {submittingCorrection ? 'Sending...' : 'Submit'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setCorrectionFeedback(null);
+                  setShowCorrectionForm(true);
+                }}
+                className="mt-4 h-[42px] w-full rounded-btn border border-royal bg-violet-50 px-4 text-xs font-extrabold text-violet-strong transition active:scale-[0.98]"
+              >
+                Request attendance correction
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => setSelectedDay(null)}
-              className="mt-5 h-[46px] w-full rounded-btn bg-royal px-4 text-sm font-extrabold text-white transition active:scale-[0.98]"
+              onClick={() => {
+                setShowCorrectionForm(false);
+                setCorrectionFeedback(null);
+                setSelectedDay(null);
+              }}
+              className="mt-2.5 h-[44px] w-full rounded-btn bg-royal px-4 text-sm font-extrabold text-white transition active:scale-[0.98]"
             >
               Close
             </button>
           </div>
         </div>
       )}
+
+      {/* Personal History: Correction Requests & QR Scan Logs */}
+      <section className="rounded-card border border-border bg-surface p-5 shadow-paylo">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-extrabold text-ink">Personal history</h3>
+          <div className="inline-flex rounded-input border border-border bg-bg p-0.5 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setHistoryTab('requests')}
+              className={`rounded-[6px] px-2.5 py-1 ${
+                historyTab === 'requests'
+                  ? 'bg-royal text-white'
+                  : 'text-muted'
+              }`}
+            >
+              Requests ({attendanceData?.corrections?.length ?? 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setHistoryTab('scans')}
+              className={`rounded-[6px] px-2.5 py-1 ${
+                historyTab === 'scans' ? 'bg-royal text-white' : 'text-muted'
+              }`}
+            >
+              QR Scans ({attendanceData?.scanLogs?.length ?? 0})
+            </button>
+          </div>
+        </div>
+
+        {historyTab === 'requests' ? (
+          allCorrections.length === 0 ? (
+            <p className="mt-3 text-xs text-muted">
+              No correction requests yet. Tap any day on the calendar to submit
+              one.
+            </p>
+          ) : (
+            <>
+              <div className="mt-3 space-y-2">
+                {pagedCorrections.map((req) => {
+                  const latestReview = req.approvals?.[0];
+                  return (
+                    <div
+                      key={req.id}
+                      className="rounded-input border border-border bg-bg p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-ink">
+                          {toManilaDateKey(req.workDate)} &middot;{' '}
+                          {req.correctionType.replace(/_/g, ' ')}
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            req.status === 'APPROVED'
+                              ? 'bg-paid-bg text-paid-fg'
+                              : req.status === 'REJECTED'
+                                ? 'bg-error-bg text-error-fg'
+                                : 'bg-pending-bg text-pending-fg'
+                          }`}
+                        >
+                          {req.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-muted">{req.reason}</p>
+                      {latestReview?.remarks && (
+                        <p className="mt-1 text-[11px] font-semibold text-navy">
+                          Admin note: {latestReview.remarks}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3">
+                <button
+                  type="button"
+                  disabled={safeRequestsPage <= 1}
+                  onClick={() => setRequestsPage((p) => Math.max(1, p - 1))}
+                  className="h-8 rounded-btn border border-border bg-bg px-3 text-xs font-bold text-ink transition active:scale-95 disabled:opacity-40"
+                >
+                  Prev
+                </button>
+                <span className="text-[11px] font-bold tabular-nums text-muted">
+                  Page {safeRequestsPage} of {requestsTotalPages} ({allCorrections.length})
+                </span>
+                <button
+                  type="button"
+                  disabled={safeRequestsPage >= requestsTotalPages}
+                  onClick={() =>
+                    setRequestsPage((p) =>
+                      Math.min(requestsTotalPages, p + 1),
+                    )
+                  }
+                  className="h-8 rounded-btn border border-border bg-bg px-3 text-xs font-bold text-ink transition active:scale-95 disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            </>
+          )
+        ) : allScanLogs.length === 0 ? (
+          <p className="mt-3 text-xs text-muted">No QR scan logs recorded yet.</p>
+        ) : (
+          <>
+            <div className="mt-3 space-y-2">
+              {pagedScanLogs.map((log) => (
+                <div
+                  key={log.id}
+                  className="flex items-center justify-between gap-2 rounded-input border border-border bg-bg px-3 py-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-bold text-ink">
+                      {log.outcome.replace(/_/g, ' ')}
+                    </p>
+                    <p className="truncate text-[11px] text-muted">
+                      {toManilaDateKey(log.occurredAt)}
+                      {log.reason ? ` · ${log.reason}` : ''}
+                    </p>
+                  </div>
+                  <span className="shrink-0 font-mono text-[11px] text-muted">
+                    {manilaTimeFormatter.format(new Date(log.occurredAt))}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-3">
+              <button
+                type="button"
+                disabled={safeScansPage <= 1}
+                onClick={() => setScansPage((p) => Math.max(1, p - 1))}
+                className="h-8 rounded-btn border border-border bg-bg px-3 text-xs font-bold text-ink transition active:scale-95 disabled:opacity-40"
+              >
+                Prev
+              </button>
+              <span className="text-[11px] font-bold tabular-nums text-muted">
+                Page {safeScansPage} of {scansTotalPages} ({allScanLogs.length})
+              </span>
+              <button
+                type="button"
+                disabled={safeScansPage >= scansTotalPages}
+                onClick={() =>
+                  setScansPage((p) => Math.min(scansTotalPages, p + 1))
+                }
+                className="h-8 rounded-btn border border-border bg-bg px-3 text-xs font-bold text-ink transition active:scale-95 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </>
+        )}
+      </section>
     </>
   );
 }
