@@ -7,7 +7,7 @@ import {
   loadSourceUpdateRequests,
   reviewSourceUpdateRequest,
 } from '../lib/officialReportSources';
-import { StaffRole } from '../types/auth';
+import { normalizeStaffRole, StaffRole } from '../types/auth';
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
@@ -396,7 +396,7 @@ export function AdminPage({
             employeeCode:
               body.user?.employee?.employeeCode ?? adminCodeInput.trim(),
             email: body.user?.email,
-            role: body.user?.role ?? 'OWNER',
+            role: normalizeStaffRole(body.user?.role),
             isClockedIn: Boolean(body.attendance?.isTimedIn),
             clockInAt: body.attendance?.timeIn ?? null,
           });

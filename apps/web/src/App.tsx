@@ -1,7 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { PayloLogo } from './assets/svg/PayloLogo';
 import type { SignedInSession } from './components/ClockInOutCard';
-import { AttendanceLogItem, STAFF_ROLE_LABELS, StaffRole } from './types/auth';
+import {
+  AttendanceLogItem,
+  BranchScope,
+  normalizeStaffRole,
+  PayrollRunStatus,
+  STAFF_ROLE_LABELS,
+  StaffRole,
+} from './types/auth';
 
 const loadClockInOutCard = () => import('./components/ClockInOutCard');
 const loadAdminPage = () => import('./pages/AdminPage');
@@ -33,6 +39,15 @@ const TimePage = lazy(() =>
   loadTimePage().then((m) => ({ default: m.TimePage })),
 );
 
+type NavSection =
+  | 'dashboard'
+  | 'payroll'
+  | 'time'
+  | 'people'
+  | 'reports'
+  | 'admin'
+  | 'settings';
+
 const SECTION_PREFETCHERS: Partial<Record<NavSection, () => Promise<unknown>>> =
   {
     admin: loadAdminPage,
@@ -43,7 +58,6 @@ const SECTION_PREFETCHERS: Partial<Record<NavSection, () => Promise<unknown>>> =
     settings: loadSettingsPage,
   };
 
-// Start fetching the active route chunk immediately (in parallel with React bootstrap)
 if (typeof window !== 'undefined') {
   const initialPath = (
     window.location.pathname.replace(/^\/+/, '') ||
@@ -55,13 +69,13 @@ if (typeof window !== 'undefined') {
 }
 
 const SECTION_TITLES: Record<NavSection, string> = {
-  dashboard: 'Paylo — Dashboard & Payroll Overview',
-  admin: 'Paylo — Admin Attendance Console',
-  people: 'Paylo — People & Branches',
-  payroll: 'Paylo — Payroll Run & Payslips',
-  time: 'Paylo — Time & Attendance',
-  reports: 'Paylo — Reports & Journal Entries',
-  settings: 'Paylo — Payroll Settings & Statutory Rates',
+  dashboard: 'Paylo PH — Dashboard & Payroll Overview',
+  admin: 'Paylo PH — Admin Attendance Console',
+  people: 'Paylo PH — People & Branches',
+  payroll: 'Paylo PH — Payroll Run & Payslips',
+  time: 'Paylo PH — Time & Attendance',
+  reports: 'Paylo PH — Reports & Journal Entries',
+  settings: 'Paylo PH — Payroll Settings & Statutory Rates',
 };
 
 const SESSION_STORAGE_KEY = 'paylo_web_session_v1';
@@ -72,7 +86,11 @@ function loadPersistedSession(): SignedInSession | null {
     const raw = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SignedInSession;
-    return parsed && typeof parsed.employeeCode === 'string' ? parsed : null;
+    if (!parsed || typeof parsed.employeeCode !== 'string') return null;
+    return {
+      ...parsed,
+      role: normalizeStaffRole(parsed.role),
+    };
   } catch {
     return null;
   }
@@ -96,7 +114,7 @@ function savePersistedSession(session: SignedInSession | null) {
 
 function PageLoadingFallback() {
   return (
-    <div className="flex min-h-[260px] items-center justify-center rounded-card border border-border bg-surface p-8 text-base font-semibold text-muted shadow-paylo">
+    <div className="flex min-h-[260px] items-center justify-center rounded-2xl border border-[#dce6f2] bg-white p-8 text-base font-semibold text-[#5b708b] shadow-sm">
       Loading page...
     </div>
   );
@@ -111,45 +129,32 @@ const REQUIRE_SIGN_IN = false;
 const DEV_BYPASS_SESSION: SignedInSession = {
   accessToken: null,
   employeeCode: 'EMP-001',
+  role: 'ADMIN',
   isClockedIn: true,
   clockInAt: null,
 };
 
-type NavSection =
-  | 'dashboard'
-  | 'admin'
-  | 'people'
-  | 'payroll'
-  | 'time'
-  | 'reports'
-  | 'settings';
-
-const ALL_ROLES: StaffRole[] = [
-  'OWNER',
-  'ACCOUNTANT',
-  'PAYROLL_OFFICER',
-  'BRANCH_MANAGER',
-  'EMPLOYEE',
-];
-
-const ROLE_SCOPE_NOTES: Record<StaffRole, string> = {
-  OWNER: 'All branches — approved payrolls are locked from direct editing.',
-  ACCOUNTANT:
-    'All branches — approves payroll and journal entries; attendance editing is blocked.',
-  PAYROLL_OFFICER:
-    'All branches — computes payroll runs; cannot approve own prepared runs.',
-  BRANCH_MANAGER: 'Scoped strictly to assigned home branch.',
-  EMPLOYEE: 'Scoped strictly to personal attendance records and payslips.',
+const ADMIN_ROUTE_SESSION: SignedInSession = {
+  accessToken: null,
+  employeeCode: 'ADM-001',
+  role: 'ADMIN',
+  isClockedIn: false,
+  clockInAt: null,
 };
 
-const NAV_ITEMS: { id: NavSection; label: string }[] = [
+const ROLE_SCOPE_NOTES: Record<StaffRole, string> = {
+  ADMIN: 'Full payroll, branch scope, attendance console, and reporting access.',
+  EMPLOYEE: 'Personal attendance records and finalized payslips only.',
+};
+
+const NAV_ITEMS: { id: NavSection; label: string; adminOnly?: boolean }[] = [
   { id: 'dashboard', label: 'Dashboard' },
-  { id: 'admin', label: 'Admin' },
-  { id: 'people', label: 'People' },
   { id: 'payroll', label: 'Payroll' },
-  { id: 'time', label: 'Time' },
-  { id: 'reports', label: 'Reports' },
-  { id: 'settings', label: 'Settings' },
+  { id: 'time', label: 'Time & Attendance' },
+  { id: 'people', label: 'People', adminOnly: true },
+  { id: 'reports', label: 'Reports', adminOnly: true },
+  { id: 'admin', label: 'Admin Console', adminOnly: true },
+  { id: 'settings', label: 'Settings', adminOnly: true },
 ];
 
 const PAYROLL_COST_HISTORY = [
@@ -231,14 +236,6 @@ function getNavSectionFromLocation(): NavSection {
   return 'dashboard';
 }
 
-const ADMIN_ROUTE_SESSION: SignedInSession = {
-  accessToken: null,
-  employeeCode: 'ADM-001',
-  role: 'OWNER',
-  isClockedIn: false,
-  clockInAt: null,
-};
-
 export function App() {
   const [session, setSession] = useState<SignedInSession | null>(() => {
     const saved = loadPersistedSession();
@@ -246,8 +243,8 @@ export function App() {
     if (getNavSectionFromLocation() === 'admin') return ADMIN_ROUTE_SESSION;
     return REQUIRE_SIGN_IN ? null : DEV_BYPASS_SESSION;
   });
-  const [activeRole, setActiveRole] = useState<StaffRole>(
-    () => loadPersistedSession()?.role ?? 'OWNER',
+  const [activeRole, setActiveRole] = useState<StaffRole>(() =>
+    normalizeStaffRole(loadPersistedSession()?.role ?? 'ADMIN'),
   );
   const [activeNav, setActiveNav] = useState<NavSection>(() =>
     getNavSectionFromLocation(),
@@ -255,22 +252,41 @@ export function App() {
   const [adminInitialTab, setAdminInitialTab] = useState<
     'staff' | 'records' | 'accounts' | 'settings' | 'tools'
   >('staff');
+  const [branchScope, setBranchScope] = useState<BranchScope>('ALL');
+  const [payrollStatus, setPayrollStatus] = useState<PayrollRunStatus>('DRAFT');
+  const [liveRunId, setLiveRunId] = useState<string | null>(null);
+  const [approvingPayroll, setApprovingPayroll] = useState(false);
+  const [payrollActionNotice, setPayrollActionNotice] = useState<string | null>(
+    null,
+  );
+  const [payrollActionError, setPayrollActionError] = useState<string | null>(
+    null,
+  );
   const [searchQuery, setSearchQuery] = useState('');
-  const [payrollSubmitted, setPayrollSubmitted] = useState(false);
   const [logs, setLogs] = useState<AttendanceLogItem[]>([]);
   const [showLogoutPrompt, setShowLogoutPrompt] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const handleAdminAuthenticated = useCallback(
-    (nextSession: SignedInSession) => {
-      setSession(nextSession);
-      savePersistedSession(nextSession);
-      if (nextSession.role) setActiveRole(nextSession.role);
-    },
-    [],
+  const isAdmin = activeRole === 'ADMIN';
+  const isApproved = payrollStatus === 'APPROVED';
+
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => !item.adminOnly || isAdmin,
   );
+
+  // Lock background scroll while a modal or mobile drawer is open
+  useEffect(() => {
+    if (!showLogoutPrompt && !mobileMenuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showLogoutPrompt, mobileMenuOpen]);
 
   const navigateTo = useCallback((section: NavSection) => {
     setActiveNav(section);
+    setMobileMenuOpen(false);
     if (typeof window !== 'undefined') {
       const targetPath = section === 'dashboard' ? '/' : `/${section}`;
       if (window.location.pathname !== targetPath) {
@@ -279,10 +295,39 @@ export function App() {
     }
   }, []);
 
+  const handleRoleSwitch = useCallback(
+    (nextRole: StaffRole) => {
+      setActiveRole(nextRole);
+      setPayrollActionError(null);
+      if (nextRole === 'EMPLOYEE') {
+        const currentIsAdminOnly = NAV_ITEMS.find(
+          (item) => item.id === activeNav,
+        )?.adminOnly;
+        if (currentIsAdminOnly) {
+          navigateTo('payroll');
+        }
+      }
+    },
+    [activeNav, navigateTo],
+  );
+
+  const handleAdminAuthenticated = useCallback(
+    (nextSession: SignedInSession) => {
+      const normalized = {
+        ...nextSession,
+        role: normalizeStaffRole(nextSession.role),
+      };
+      setSession(normalized);
+      savePersistedSession(normalized);
+      setActiveRole(normalized.role);
+    },
+    [],
+  );
+
   useEffect(() => {
     document.title = session
       ? SECTION_TITLES[activeNav]
-      : 'Paylo — Sign In & Attendance Kiosk';
+      : 'Paylo PH — Sign In & Attendance Kiosk';
   }, [activeNav, session]);
 
   useEffect(() => {
@@ -301,14 +346,53 @@ export function App() {
     nextSession: SignedInSession,
     initialLog?: AttendanceLogItem,
   ) => {
-    setSession(nextSession);
-    savePersistedSession(nextSession);
-    if (nextSession.role) {
-      setActiveRole(nextSession.role);
-    }
+    const normalized = {
+      ...nextSession,
+      role: normalizeStaffRole(nextSession.role),
+    };
+    setSession(normalized);
+    savePersistedSession(normalized);
+    setActiveRole(normalized.role);
     if (initialLog) {
       setLogs((prev) => [initialLog, ...prev.slice(0, 9)]);
     }
+  };
+
+  const handleApproveAndLockPayroll = async () => {
+    if (!isAdmin || isApproved) return;
+    setPayrollActionError(null);
+    setPayrollActionNotice(null);
+
+    if (session?.accessToken && liveRunId) {
+      setApprovingPayroll(true);
+      try {
+        const res = await fetch(
+          `${API_BASE}/payroll-runs/${liveRunId}/approve`,
+          {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${session.accessToken}` },
+          },
+        );
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as {
+            message?: string;
+          } | null;
+          setPayrollActionError(
+            body?.message ?? 'Could not approve payroll run on the server.',
+          );
+          return;
+        }
+      } catch {
+        // Fall through to local lock if offline
+      } finally {
+        setApprovingPayroll(false);
+      }
+    }
+
+    setPayrollStatus('APPROVED');
+    setPayrollActionNotice(
+      'Payroll run approved and locked. Inline bonus edits and branch scope are now disabled, and employee payslips are finalized.',
+    );
   };
 
   const performLogoutOnly = async () => {
@@ -333,17 +417,19 @@ export function App() {
   };
 
   const filteredPayslips = useMemo(() => {
+    const base = isAdmin
+      ? RECENT_PAYSLIPS
+      : RECENT_PAYSLIPS.filter((item) => item.id === session?.employeeCode);
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return RECENT_PAYSLIPS;
-    return RECENT_PAYSLIPS.filter(
+    if (!query) return base;
+    return base.filter(
       (item) =>
         item.name.toLowerCase().includes(query) ||
         item.id.toLowerCase().includes(query) ||
         item.role.toLowerCase().includes(query),
     );
-  }, [searchQuery]);
+  }, [isAdmin, searchQuery, session?.employeeCode]);
 
-  // Full-page Paylo Sign-In experience when signed out
   if (!session) {
     return (
       <Suspense fallback={<PageLoadingFallback />}>
@@ -354,155 +440,129 @@ export function App() {
 
   const maxChartAmount = 600000;
 
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between">
+      <div>
+        {/* Clean Text Branding */}
+        <div className="flex items-start justify-between px-3 pb-7 pt-1">
+          <div>
+            <span className="block text-[20px] font-extrabold leading-tight tracking-tight text-white">
+              Paylo PH
+            </span>
+            <span className="mt-0.5 block text-xs font-medium text-blue-200/75">
+              Philippine Payroll System
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-lg px-2 py-1 text-xs font-semibold text-blue-200 hover:bg-white/10 md:hidden"
+          >
+            Close
+          </button>
+        </div>
+
+        {/* Navigation Links */}
+        <nav aria-label="Primary navigation" className="space-y-1.5">
+          {visibleNavItems.map((item) => {
+            const isActive = activeNav === item.id;
+            const label =
+              item.id === 'payroll' && !isAdmin ? 'My Payslips' : item.label;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onMouseEnter={() => void SECTION_PREFETCHERS[item.id]?.()}
+                onFocus={() => void SECTION_PREFETCHERS[item.id]?.()}
+                onClick={() => navigateTo(item.id)}
+                className={`flex w-full items-center rounded-lg px-3.5 py-2.5 text-left text-sm font-medium transition ${
+                  isActive
+                    ? 'bg-[#1d70d6] font-semibold text-white shadow-sm'
+                    : 'text-blue-100/80 hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Bottom Session Info + Crisp White Log Out */}
+      <div className="space-y-3 pt-6">
+        <div className="px-2">
+          <p className="truncate text-sm font-semibold text-white">
+            {session.employeeCode}
+          </p>
+          <p className="mt-0.5 text-xs text-blue-200/75">
+            {session.isClockedIn ? 'On shift' : 'View only'} &middot;{' '}
+            {STAFF_ROLE_LABELS[activeRole]}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleLogOutClick}
+          className="h-10 w-full rounded-lg bg-white text-sm font-semibold text-[#0d356b] shadow-sm transition hover:bg-blue-50"
+        >
+          Log out
+        </button>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="min-h-screen bg-bg text-ink md:flex">
+    <div className="min-h-screen overflow-x-clip bg-[#eff5fb] text-[#0f2544] md:flex">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-btn focus:bg-navy focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-white"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#0d356b] focus:px-4 focus:py-2 focus:text-sm focus:font-bold focus:text-white"
       >
         Skip to main content
       </a>
-      {/* 240px Deep Navy Sidebar (Desktop) */}
-      <aside className="hidden w-[240px] shrink-0 flex-col justify-between bg-navy px-4 py-6 text-white md:flex">
-        <div>
-          {/* Paylo Brand Mark */}
-          <div className="flex items-center gap-3 px-2">
-            <PayloLogo size={40} variant="violet" className="shrink-0" />
-            <div>
-              <span className="block text-lg font-extrabold leading-tight tracking-tight text-white">
-                Paylo
-              </span>
-              <span className="block text-sm text-white/75">
-                Payroll &amp; books
-              </span>
-            </div>
-          </div>
 
-          <nav aria-label="Primary navigation" className="mt-8 space-y-1.5">
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeNav === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={isActive ? 'page' : undefined}
-                  onMouseEnter={() => void SECTION_PREFETCHERS[item.id]?.()}
-                  onFocus={() => void SECTION_PREFETCHERS[item.id]?.()}
-                  onClick={() => navigateTo(item.id)}
-                  className={`relative flex w-full items-center rounded-input px-4 py-3 text-left text-base font-semibold transition ${
-                    isActive
-                      ? 'bg-white/12 text-white'
-                      : 'text-white/75 hover:bg-white/5 hover:text-white'
-                  }`}
-                >
-                  {isActive && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute bottom-1.5 left-0 top-1.5 w-1 rounded-r-full bg-violet"
-                    />
-                  )}
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Cutoff Reminder Card */}
-        <div className="rounded-[12px] bg-white/10 p-4">
-          <p className="text-sm font-semibold text-white">Cutoff in 3 days</p>
-          <p className="mt-1 text-sm text-white/75">
-            Dec 1 – 15 semi-monthly run
-          </p>
-          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/20">
-            <div className="h-full w-3/4 rounded-full bg-violet" />
-          </div>
-        </div>
+      {/* Desktop Full-Height Deep Navy Sidebar */}
+      <aside className="hidden w-[224px] shrink-0 bg-[#0d356b] px-4 py-6 text-white md:sticky md:top-0 md:flex md:h-screen md:flex-col">
+        {sidebarContent}
       </aside>
 
-      {/* Main Column */}
-      <div className="flex min-w-0 flex-1 flex-col pb-20 md:pb-0">
-        {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex min-h-[72px] flex-wrap items-center justify-between gap-4 border-b border-border bg-surface px-5 py-3 md:px-8">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            {/* Mobile Brand Mark */}
-            <PayloLogo
-              size={36}
-              variant="navy"
-              className="shrink-0 md:hidden"
-            />
-
-            <div className="relative w-full max-w-sm">
-              <label htmlFor="paylo-search" className="sr-only">
-                Search employees or payslips
-              </label>
-              <input
-                id="paylo-search"
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search employees, payslips..."
-                className="h-11 w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/40"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <span
-              className={`inline-flex items-center rounded-full px-3.5 py-1.5 text-sm font-bold ${
-                session.isClockedIn
-                  ? 'bg-paid-bg text-paid-fg'
-                  : 'bg-pending-bg text-pending-fg'
-              }`}
-            >
-              {session.isClockedIn ? 'On shift (clocked in)' : 'View only'}
-            </span>
-
-            <select
-              aria-label="Preview role"
-              value={activeRole}
-              onChange={(e) => setActiveRole(e.target.value as StaffRole)}
-              className="h-11 rounded-input border border-border bg-surface px-3.5 text-base font-semibold text-ink focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
-            >
-              {ALL_ROLES.map((role) => (
-                <option key={role} value={role}>
-                  {STAFF_ROLE_LABELS[role]}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={handleLogOutClick}
-              className="h-11 rounded-btn bg-navy px-5 text-base font-bold text-white transition hover:brightness-110"
-            >
-              Log out
-            </button>
-          </div>
-        </header>
-
-        {/* Page Content (max 1240px) */}
-        <main
-          id="main-content"
-          className="mx-auto w-full max-w-[1240px] space-y-7 px-5 py-8 md:px-8"
+      {/* Mobile Drawer Trigger (no top header bar on desktop) */}
+      <div className="flex items-center justify-between bg-[#0d356b] px-4 py-3 text-white md:hidden">
+        <div>
+          <span className="text-base font-extrabold tracking-tight">
+            Paylo PH
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className="rounded-lg bg-white/15 px-3.5 py-1.5 text-sm font-semibold text-white hover:bg-white/25"
         >
-          {/* Greeting & Role Scope */}
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div>
-              <h1 className="text-[28px] font-extrabold leading-[36px] tracking-tight text-ink">
-                Good morning, {session.employeeCode}
-              </h1>
-              <p className="mt-1 text-base text-muted">
-                {STAFF_ROLE_LABELS[activeRole]} &middot;{' '}
-                {ROLE_SCOPE_NOTES[activeRole]}
-              </p>
-            </div>
+          Menu
+        </button>
+      </div>
 
-            <span className="inline-flex items-center gap-2 rounded-full bg-paid-bg px-4 py-1.5 text-sm font-bold text-paid-fg">
-              Dec 1 – 15, 2026
-            </span>
-          </div>
+      {/* Mobile Sidebar Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-40 flex bg-[#0f2544]/50 backdrop-blur-sm md:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileMenuOpen(false);
+          }}
+        >
+          <aside className="flex h-full w-[250px] flex-col bg-[#0d356b] px-4 py-6 text-white shadow-2xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
 
+      {/* Main Content Area */}
+      <main
+        id="main-content"
+        className="min-w-0 flex-1 px-5 py-6 sm:px-8 lg:px-10 lg:py-8"
+      >
+        <div className="mx-auto max-w-[1160px] space-y-6">
           {activeNav === 'admin' ? (
             <Suspense fallback={<PageLoadingFallback />}>
               <AdminPage
@@ -524,8 +584,18 @@ export function App() {
             <Suspense fallback={<PageLoadingFallback />}>
               <PayrollPage
                 activeRole={activeRole}
+                onRoleChange={handleRoleSwitch}
                 currentEmployeeCode={session.employeeCode}
                 accessToken={session.accessToken}
+                branchScope={branchScope}
+                onBranchScopeChange={setBranchScope}
+                status={payrollStatus}
+                onStatusChange={setPayrollStatus}
+                onLiveRunIdChange={setLiveRunId}
+                onApproveAndLock={() => void handleApproveAndLockPayroll()}
+                approvingPayroll={approvingPayroll}
+                actionNotice={payrollActionNotice}
+                actionError={payrollActionError}
               />
             </Suspense>
           ) : activeNav === 'time' ? (
@@ -554,83 +624,113 @@ export function App() {
             </Suspense>
           ) : (
             <>
+              {/* Dashboard Header Row with Inline Role Switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-[26px] font-extrabold tracking-tight text-[#0f2544]">
+                    Good morning, {session.employeeCode}
+                  </h1>
+                  <p className="mt-0.5 text-sm text-[#5b708b]">
+                    {STAFF_ROLE_LABELS[activeRole]} &middot;{' '}
+                    {ROLE_SCOPE_NOTES[activeRole]}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="Switch role"
+                    value={activeRole}
+                    onChange={(e) =>
+                      handleRoleSwitch(e.target.value as StaffRole)
+                    }
+                    className="h-10 rounded-lg border border-[#d5e1ee] bg-white px-3.5 text-sm font-semibold text-[#0f2544] focus:border-[#1d70d6] focus:outline-none focus:ring-2 focus:ring-[#1d70d6]/20"
+                  >
+                    <option value="ADMIN">Admin</option>
+                    <option value="EMPLOYEE">Employee</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('payroll')}
+                    className="h-10 rounded-lg bg-[#1d70d6] px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#165db5]"
+                  >
+                    {isAdmin ? 'Open payroll run' : 'My payslips'}
+                  </button>
+                </div>
+              </div>
+
               {/* Hero Run Card + Right Side Cards */}
               <div className="grid gap-6 lg:grid-cols-12">
-                {/* Deep Navy Hero Card */}
-                <section className="flex flex-col justify-between rounded-card bg-navy p-7 text-white shadow-paylo lg:col-span-8">
+                {/* Light Next Payroll Run Card */}
+                <section className="flex flex-col justify-between rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-sm lg:col-span-8">
                   <div className="flex flex-wrap items-start justify-between gap-6">
                     <div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-base font-semibold text-white/85">
+                      <div className="flex items-center gap-2.5">
+                        <span className="text-sm font-semibold text-[#5b708b]">
                           Next payroll run
                         </span>
-                        <span className="rounded-full bg-white/15 px-3 py-1 text-sm font-bold text-white">
-                          {payrollSubmitted ? 'Submitted' : 'Scheduled'}
+                        <span
+                          className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${
+                            isApproved
+                              ? 'bg-[#dcfce7] text-[#15803d]'
+                              : 'bg-[#fef3c7] text-[#92400e]'
+                          }`}
+                        >
+                          {isApproved
+                            ? 'Approved & locked'
+                            : 'Draft: bonuses editable'}
                         </span>
                       </div>
 
                       <div className="mt-3 flex flex-wrap items-baseline gap-3">
-                        <p className="text-[40px] font-extrabold leading-[48px] tabular-nums tracking-tight text-white sm:text-[46px] sm:leading-[54px]">
+                        <p className="text-4xl font-extrabold tabular-nums tracking-tight text-[#0e529d]">
                           ₱482,300.00
                         </p>
-                        <span className="text-base font-bold text-violet">
-                          ▲ 3.2% vs Nov
+                        <span className="text-sm font-semibold text-[#1d70d6]">
+                          +3.2% vs Nov
                         </span>
                       </div>
 
-                      <p className="mt-2 text-base text-white/80">
+                      <p className="mt-1.5 text-sm text-[#5b708b]">
                         42 employees &middot; Direct deposit ready
                       </p>
                     </div>
 
-                    <div className="flex flex-col items-start gap-3 sm:items-end">
-                      <div className="sm:text-right">
-                        <p className="text-sm font-medium text-white/75">
-                          Payday
-                        </p>
-                        <p className="text-base font-bold text-white">
-                          Sun, Dec 20, 2026
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setPayrollSubmitted(true)}
-                        className="h-[48px] rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-105"
-                      >
-                        {payrollSubmitted
-                          ? 'Payroll run submitted'
-                          : 'Run payroll'}
-                      </button>
+                    <div className="sm:text-right">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#5b708b]">
+                        Payday
+                      </p>
+                      <p className="mt-0.5 text-base font-bold text-[#0f2544]">
+                        Sun, Dec 20, 2026
+                      </p>
                     </div>
                   </div>
 
                   {/* 4-Segment Progress Steps */}
-                  <div className="mt-8 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                  <div className="mt-7 grid grid-cols-2 gap-4 sm:grid-cols-4">
                     {RUN_STEPS.map((step) => {
                       const isDone =
                         step.state === 'complete' ||
-                        (payrollSubmitted && step.state === 'current');
-                      const isCurrent =
-                        step.state === 'current' && !payrollSubmitted;
+                        (isApproved && step.state === 'current');
+                      const isCurrent = step.state === 'current' && !isApproved;
                       return (
                         <div key={step.label}>
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-[#e9f0f8]">
                             <div
-                              className={`h-full rounded-full bg-violet transition-all ${
+                              className={`h-full rounded-full transition-all ${
                                 isDone
-                                  ? 'w-full'
+                                  ? 'w-full bg-[#0e529d]'
                                   : isCurrent
-                                    ? 'w-1/2'
+                                    ? 'w-1/2 bg-[#1d70d6]'
                                     : 'w-0'
                               }`}
                             />
                           </div>
                           <p
-                            className={`mt-2 text-sm font-medium ${
+                            className={`mt-2 text-xs font-semibold ${
                               isDone || isCurrent
-                                ? 'text-white'
-                                : 'text-white/65'
+                                ? 'text-[#0f2544]'
+                                : 'text-[#5b708b]'
                             }`}
                           >
                             {step.label}
@@ -644,37 +744,37 @@ export function App() {
                 {/* Right Side Cards */}
                 <div className="flex flex-col gap-6 lg:col-span-4">
                   {/* Pending Approvals Card */}
-                  <section className="rounded-card border border-border bg-surface p-6 shadow-paylo">
+                  <section className="rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-sm">
                     <div className="flex items-center justify-between">
-                      <h2 className="text-lg font-bold text-ink">
+                      <h2 className="text-base font-bold text-[#0f2544]">
                         Pending approvals
                       </h2>
-                      <span className="rounded-full bg-pending-bg px-3 py-1 text-sm font-bold text-pending-fg">
+                      <span className="rounded-md bg-[#fef3c7] px-2.5 py-0.5 text-xs font-semibold text-[#92400e]">
                         10 items
                       </span>
                     </div>
 
-                    <ul className="mt-4 divide-y divide-border text-base">
-                      <li className="flex items-center justify-between py-3">
-                        <span className="font-medium text-ink">
+                    <ul className="mt-3 divide-y divide-[#e9f0f8] text-sm">
+                      <li className="flex items-center justify-between py-2.5">
+                        <span className="font-medium text-[#0f2544]">
                           8 timesheets
                         </span>
                         <button
                           type="button"
                           onClick={() => navigateTo('time')}
-                          className="font-bold text-royal transition hover:underline"
+                          className="font-semibold text-[#1d70d6] hover:underline"
                         >
                           Review
                         </button>
                       </li>
-                      <li className="flex items-center justify-between py-3">
-                        <span className="font-medium text-ink">
+                      <li className="flex items-center justify-between py-2.5">
+                        <span className="font-medium text-[#0f2544]">
                           2 overtime requests
                         </span>
                         <button
                           type="button"
                           onClick={() => navigateTo('time')}
-                          className="font-bold text-royal transition hover:underline"
+                          className="font-semibold text-[#1d70d6] hover:underline"
                         >
                           Review
                         </button>
@@ -683,77 +783,68 @@ export function App() {
                   </section>
 
                   {/* Taxes & Deductions Card */}
-                  <section className="rounded-card border border-border bg-surface p-6 shadow-paylo">
+                  <section className="rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-sm">
                     <div className="flex items-baseline justify-between gap-2">
-                      <h2 className="text-lg font-bold text-ink">
+                      <h2 className="text-base font-bold text-[#0f2544]">
                         Taxes &amp; deductions
                       </h2>
-                      <span className="text-sm font-medium text-muted">
+                      <span className="text-xs font-medium text-[#5b708b]">
                         Dec 1 – 15
                       </span>
                     </div>
 
-                    <p className="mt-2 text-[32px] font-extrabold leading-[40px] tabular-nums text-ink">
+                    <p className="mt-2 text-2xl font-extrabold tabular-nums text-[#b91c1c]">
                       ₱94,120.00
                     </p>
 
                     <div
-                      className="mt-4 flex h-3 w-full overflow-hidden rounded-full bg-bg"
+                      className="mt-3.5 flex h-2 w-full overflow-hidden rounded-full bg-[#e9f0f8]"
                       role="img"
                       aria-label="Breakdown: 52% withholding tax, 31% SSS and PhilHealth, 17% Pag-IBIG"
                     >
-                      <div className="h-full w-[52%] bg-navy" />
-                      <div className="h-full w-[31%] bg-royal" />
-                      <div className="h-full w-[17%] bg-violet-strong" />
+                      <div className="h-full w-[52%] bg-[#b91c1c]" />
+                      <div className="h-full w-[31%] bg-[#dc2626]" />
+                      <div className="h-full w-[17%] bg-[#f87171]" />
                     </div>
 
-                    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm font-medium text-muted">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2.5 w-2.5 rounded-full bg-navy" />
-                        BIR tax
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2.5 w-2.5 rounded-full bg-royal" />
-                        SSS &amp; PhilHealth
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="h-2.5 w-2.5 rounded-full bg-violet-strong" />
-                        Pag-IBIG
-                      </span>
+                    <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs font-medium text-[#5b708b]">
+                      <span>BIR tax</span>
+                      <span>SSS &amp; PhilHealth</span>
+                      <span>Pag-IBIG</span>
                     </div>
                   </section>
                 </div>
               </div>
 
               {/* Payroll Cost Chart (Last 6 Months) */}
-              <section className="rounded-card border border-border bg-surface p-6 shadow-paylo">
+              <section className="rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="text-lg font-bold text-ink">
+                    <h2 className="text-base font-bold text-[#0f2544]">
                       Payroll cost, last 6 months
                     </h2>
-                    <p className="text-base text-muted">
-                      Completed months in royal blue, current period in violet
+                    <p className="text-xs text-[#5b708b]">
+                      Completed months in soft blue, current period in royal blue
                     </p>
                   </div>
-                  <span className="text-base font-semibold tabular-nums text-muted">
+                  <span className="text-xs font-semibold tabular-nums text-[#5b708b]">
                     Jul – Dec 2026
                   </span>
                 </div>
 
                 <div
-                  className="mt-6"
+                  className="mt-5"
                   role="img"
                   aria-label="Six-month payroll cost chart rising from 412,000 pesos in July to 482,300 pesos in December."
                 >
-                  <div className="relative grid h-56 grid-cols-6 items-end gap-4 border-b border-border pb-3 pt-6 sm:gap-6">
+                  <div className="relative grid h-48 grid-cols-6 items-end gap-4 border-b border-[#e9f0f8] pb-3 pt-6 sm:gap-6">
                     <div
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-x-0 bottom-3 top-6 flex flex-col justify-between"
                     >
-                      <div className="border-t border-dashed border-border" />
-                      <div className="border-t border-dashed border-border" />
-                      <div className="border-t border-dashed border-border" />
+                      <div className="border-t border-dashed border-[#e9f0f8]" />
+                      <div className="border-t border-dashed border-[#e9f0f8]" />
+                      <div className="border-t border-dashed border-[#e9f0f8]" />
                     </div>
 
                     {PAYROLL_COST_HISTORY.map((item) => {
@@ -763,14 +854,14 @@ export function App() {
                       return (
                         <div
                           key={item.month}
-                          className="relative z-10 flex h-full flex-col items-center justify-end gap-2"
+                          className="relative z-10 flex h-full flex-col items-center justify-end gap-1.5"
                         >
-                          <span className="hidden text-sm font-semibold tabular-nums text-muted sm:inline">
+                          <span className="hidden text-xs font-semibold tabular-nums text-[#5b708b] sm:inline">
                             {item.label}
                           </span>
                           <div
-                            className={`w-full max-w-[56px] rounded-t-[8px] transition-all ${
-                              item.isCurrent ? 'bg-violet-strong' : 'bg-royal'
+                            className={`w-full max-w-[48px] rounded-t-md transition-all ${
+                              item.isCurrent ? 'bg-[#1d70d6]' : 'bg-[#bfd6f2]'
                             }`}
                             style={{ height: `${heightPct}%` }}
                           />
@@ -779,12 +870,14 @@ export function App() {
                     })}
                   </div>
 
-                  <div className="mt-3 grid grid-cols-6 gap-4 text-center text-base font-medium text-muted sm:gap-6">
+                  <div className="mt-2.5 grid grid-cols-6 gap-4 text-center text-xs font-medium text-[#5b708b] sm:gap-6">
                     {PAYROLL_COST_HISTORY.map((item) => (
                       <span
                         key={item.month}
                         className={
-                          item.isCurrent ? 'font-bold text-ink' : undefined
+                          item.isCurrent
+                            ? 'font-bold text-[#0f2544]'
+                            : undefined
                         }
                       >
                         {item.month}
@@ -795,75 +888,85 @@ export function App() {
               </section>
 
               {/* Recent Payslips Table */}
-              <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
-                <div className="flex flex-wrap items-center justify-between gap-2 p-6">
-                  <h2 className="text-lg font-bold text-ink">
-                    Recent payslips
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('payroll')}
-                    className="text-base font-bold text-royal transition hover:underline"
-                  >
-                    View all 42 payslips
-                  </button>
+              <section className="overflow-hidden rounded-2xl border border-[#dce6f2] bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-5">
+                  <div>
+                    <h2 className="text-base font-bold text-[#0f2544]">
+                      {isAdmin ? 'Recent payslips' : 'My recent payslips'}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-[#5b708b]">
+                      Dec 1 – 15, 2026 semi-monthly summary
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    {isAdmin && (
+                      <div>
+                        <label htmlFor="dashboard-search" className="sr-only">
+                          Search employees or payslips
+                        </label>
+                        <input
+                          id="dashboard-search"
+                          type="search"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Search employees..."
+                          className="h-9 w-52 rounded-lg border border-[#d5e1ee] bg-[#f7fafd] px-3 text-sm text-[#0f2544] placeholder:text-[#7b8fa8] focus:border-[#1d70d6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1d70d6]/20"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('payroll')}
+                      className="text-sm font-semibold text-[#1d70d6] hover:underline"
+                    >
+                      {isAdmin ? 'View full payroll' : 'Open My Payslips'}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[640px] border-collapse text-left">
                     <thead>
-                      <tr className="border-y border-border bg-bg text-sm font-semibold text-muted">
-                        <th className="px-6 py-3.5">Employee</th>
-                        <th className="px-4 py-3.5">Role</th>
-                        <th className="px-4 py-3.5">Period</th>
-                        <th className="px-4 py-3.5 text-right">Net pay</th>
-                        <th className="px-6 py-3.5 text-right">Status</th>
+                      <tr className="bg-[#e9f0f8] text-xs font-semibold text-[#3b5578]">
+                        <th className="px-6 py-3">Employee</th>
+                        <th className="px-4 py-3">Role</th>
+                        <th className="px-4 py-3">Period</th>
+                        <th className="px-4 py-3 text-right">Net pay</th>
+                        <th className="px-6 py-3 text-right">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-border text-base font-medium">
+                    <tbody className="divide-y divide-[#e9f0f8] text-sm">
                       {filteredPayslips.map((row) => {
                         const isPending = row.status === 'Pending';
                         return (
                           <tr
                             key={row.id}
-                            className="h-[64px] transition hover:bg-bg/70"
+                            className="transition hover:bg-[#f7fafd]"
                           >
                             <td className="px-6 py-3.5">
-                              <div className="flex items-center gap-3.5">
-                                <span
-                                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
-                                    isPending
-                                      ? 'bg-violet-100 text-violet-700'
-                                      : 'bg-navy text-white'
-                                  }`}
-                                >
-                                  {row.initials}
-                                </span>
-                                <div>
-                                  <p className="font-semibold text-ink">
-                                    {row.name}
-                                  </p>
-                                  <p className="text-sm tabular-nums text-muted">
-                                    {row.id}
-                                  </p>
-                                </div>
-                              </div>
+                              <p className="font-semibold text-[#0f2544]">
+                                {row.name}
+                              </p>
+                              <p className="text-xs tabular-nums text-[#5b708b]">
+                                {row.id}
+                              </p>
                             </td>
-                            <td className="px-4 py-3.5 text-muted">
+                            <td className="px-4 py-3.5 text-[#5b708b]">
                               {row.role}
                             </td>
-                            <td className="px-4 py-3.5 tabular-nums text-muted">
+                            <td className="px-4 py-3.5 tabular-nums text-[#5b708b]">
                               {row.period}
                             </td>
-                            <td className="px-4 py-3.5 text-right font-bold tabular-nums text-ink">
+                            <td className="px-4 py-3.5 text-right font-bold tabular-nums text-[#0e529d]">
                               {row.netPay}
                             </td>
                             <td className="px-6 py-3.5 text-right">
                               <span
-                                className={`inline-flex rounded-full px-3.5 py-1 text-sm font-bold ${
+                                className={`inline-flex rounded-md px-2.5 py-0.5 text-xs font-semibold ${
                                   isPending
-                                    ? 'bg-pending-bg text-pending-fg'
-                                    : 'bg-paid-bg text-paid-fg'
+                                    ? 'bg-[#fef3c7] text-[#92400e]'
+                                    : 'bg-[#dcfce7] text-[#15803d]'
                                 }`}
                               >
                                 {row.status}
@@ -872,59 +975,41 @@ export function App() {
                           </tr>
                         );
                       })}
+                      {filteredPayslips.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan={5}
+                            className="px-6 py-8 text-center text-sm text-[#5b708b]"
+                          >
+                            No matching payslips found.
+                          </td>
+                        </tr>
+                      )}
                     </tbody>
                   </table>
                 </div>
               </section>
             </>
           )}
-        </main>
-      </div>
+        </div>
+      </main>
 
-      {/* Bottom Tab Bar (< 768px) */}
-      <nav
-        aria-label="Mobile navigation"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-border bg-surface py-1.5 md:hidden"
-      >
-        {NAV_ITEMS.slice(0, 5).map((item) => {
-          const isActive = activeNav === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-current={isActive ? 'page' : undefined}
-              onClick={() => navigateTo(item.id)}
-              className={`flex min-h-[46px] flex-col items-center justify-center text-sm font-semibold transition ${
-                isActive ? 'text-royal' : 'text-muted'
-              }`}
-            >
-              <span>{item.label}</span>
-              {isActive && (
-                <span
-                  aria-hidden="true"
-                  className="mt-1 h-1 w-5 rounded-full bg-violet-strong"
-                />
-              )}
-            </button>
-          );
-        })}
-      </nav>
-      {/* Logout Reminder Modal: Never auto-times out on logout */}
+      {/* Logout Reminder Modal */}
       {showLogoutPrompt && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="logout-prompt-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f2544]/55 px-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-card border border-border bg-surface p-6 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-2xl">
             <h2
               id="logout-prompt-title"
-              className="text-xl font-extrabold text-ink"
+              className="text-lg font-extrabold text-[#0f2544]"
             >
               You haven&apos;t timed out. Time out now?
             </h2>
-            <p className="mt-2 text-base text-muted">
+            <p className="mt-2 text-sm text-[#5b708b]">
               Logging out will not automatically time you out. To finish your
               shift, scan the rotating Attendance QR code on the Time page.
             </p>
@@ -932,14 +1017,14 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setShowLogoutPrompt(false)}
-                className="h-11 rounded-btn border border-border bg-bg px-4 text-sm font-bold text-ink hover:bg-surface"
+                className="h-10 rounded-lg border border-[#d5e1ee] bg-[#f7fafd] px-4 text-sm font-semibold text-[#0f2544] hover:bg-[#e9f0f8]"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void performLogoutOnly()}
-                className="h-11 rounded-btn border border-border bg-surface px-4 text-sm font-bold text-muted hover:text-ink"
+                className="h-10 rounded-lg border border-[#d5e1ee] bg-white px-4 text-sm font-semibold text-[#5b708b] hover:text-[#0f2544]"
               >
                 Log out only
               </button>
@@ -949,7 +1034,7 @@ export function App() {
                   setShowLogoutPrompt(false);
                   navigateTo('time');
                 }}
-                className="h-11 rounded-btn bg-violet px-5 text-sm font-extrabold text-violet-ink hover:brightness-95"
+                className="h-10 rounded-lg bg-[#1d70d6] px-4 text-sm font-semibold text-white hover:bg-[#165db5]"
               >
                 Time out via QR
               </button>

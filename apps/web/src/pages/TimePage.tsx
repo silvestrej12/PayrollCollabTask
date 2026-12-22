@@ -133,16 +133,11 @@ export function TimePage({
     return () => window.clearInterval(timer);
   }, [attendanceQr, fetchAttendanceQr]);
 
-  const isAccountant = activeRole === 'ACCOUNTANT';
-  const canApproveOthers =
-    activeRole === 'OWNER' || activeRole === 'BRANCH_MANAGER';
+  const canApproveOthers = activeRole === 'ADMIN';
 
   const visibleRequests = requests.filter((r) => {
     if (activeRole === 'EMPLOYEE') {
       return r.employeeCode === currentEmployeeCode;
-    }
-    if (activeRole === 'BRANCH_MANAGER') {
-      return r.branch === 'Main Branch';
     }
     return true;
   });
@@ -175,10 +170,8 @@ export function TimePage({
     req: PendingRequest,
     decision: 'Approved' | 'Rejected',
   ) => {
-    if (isAccountant) {
-      setFeedback(
-        'Blocked: Accountants are not permitted to edit or approve attendance records.',
-      );
+    if (!canApproveOthers) {
+      setFeedback('Only Admin accounts can approve or reject attendance requests.');
       return;
     }
 
@@ -201,12 +194,6 @@ export function TimePage({
 
   return (
     <div className="space-y-7">
-      {isAccountant && (
-        <div className="rounded-card border border-error-fg/20 bg-error-bg px-6 py-4 text-base font-semibold text-error-fg">
-          Accountant guardrail: You have read-only visibility into attendance.
-          Editing or approving attendance corrections is disabled.
-        </div>
-      )}
 
       {feedback && (
         <div className="rounded-card border border-royal/30 bg-paid-bg px-6 py-4 text-base font-semibold text-paid-fg">
@@ -395,9 +382,7 @@ export function TimePage({
             Attendance, OT &amp; leave queue
           </h2>
           <p className="mt-1 text-base text-muted">
-            {activeRole === 'BRANCH_MANAGER'
-              ? 'Showing requests strictly within your home branch (Main Branch).'
-              : 'Self-approval is blocked for every role.'}
+            Self-approval is blocked for every role.
           </p>
         </div>
 
