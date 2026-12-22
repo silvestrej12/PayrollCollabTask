@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -52,6 +53,43 @@ export class UsersController {
   )
   listStaffAccounts(@Req() req: AuthenticatedRequest) {
     return this.usersService.listStaffAccounts(this.requireUser(req));
+  }
+
+  @Post(':id/approve-registration')
+  @Roles(Role.OWNER, Role.BRANCH_MANAGER, Role.PAYROLL_OFFICER)
+  approveRegistration(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() body?: { remarks?: string },
+  ) {
+    return this.usersService.approveRegistration(
+      this.requireUser(req),
+      id,
+      body?.remarks,
+    );
+  }
+
+  @Post(':id/reject-registration')
+  @Roles(Role.OWNER, Role.BRANCH_MANAGER, Role.PAYROLL_OFFICER)
+  rejectRegistration(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body() body?: { remarks?: string },
+  ) {
+    return this.usersService.rejectRegistration(
+      this.requireUser(req),
+      id,
+      body?.remarks,
+    );
+  }
+
+  @Delete(':id')
+  @Roles(Role.OWNER, Role.PAYROLL_OFFICER)
+  deleteAccount(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string,
+  ) {
+    return this.usersService.deleteAccount(this.requireUser(req), id);
   }
 
   @Patch(':id/deactivate')

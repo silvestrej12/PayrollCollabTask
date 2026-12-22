@@ -12,10 +12,12 @@ import type { Request } from 'express';
 import { AuthenticatedUser } from '../common/guards/roles.guard';
 import { AuthService } from './auth.service';
 import {
+  AdminPinLoginDto,
   ConfirmTotpDto,
   CreateQrChallengeDto,
   LoginDto,
   PinLoginDto,
+  RegisterMobileAccountDto,
   SetClockPinDto,
 } from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -36,8 +38,16 @@ export class AuthController {
   }
 
   /**
-   * Sign-In (= Automatic Clock-In by default).
-   * Accepts Mobile Authenticator QR payload or Email + Password + 6-digit refreshing TOTP code.
+   * Mobile Self-Registration: creates a PENDING staff account that requires Admin approval.
+   */
+  @Post('register')
+  register(@Body() dto: RegisterMobileAccountDto) {
+    return this.authService.registerMobileAccount(dto);
+  }
+
+  /**
+   * Sign-In (authentication only — decoupled from attendance).
+   * Accepts Mobile Authenticator QR payload or Email + Password (+ optional 6-digit TOTP).
    */
   @Post('login')
   login(@Req() req: Request, @Body() dto: LoginDto) {
@@ -48,7 +58,7 @@ export class AuthController {
   }
 
   /**
-   * Passwordless Web Sign-In (= Auto Clock-In) with Employee Code + 6-digit Refreshing PIN.
+   * Passwordless Web Sign-In with Employee Code + 6-digit Refreshing PIN (authentication only).
    */
   @Post('pin-login')
   pinLogin(@Req() req: Request, @Body() dto: PinLoginDto) {
@@ -56,6 +66,15 @@ export class AuthController {
       ip: req.ip,
       userAgent: req.get('user-agent'),
     });
+  }
+
+  /**
+   * Web Admin Console Sign-In using Admin Code (e.g., ADM-001) + static 6-digit PIN (e.g., 102030).
+   * Restricted to administrative / supervisor roles; decoupled from attendance.
+   */
+  @Post('admin-pin-login')
+  adminPinLogin(@Body() dto: AdminPinLoginDto) {
+    return this.authService.adminPinLogin(dto);
   }
 
   /**
@@ -75,7 +94,7 @@ export class AuthController {
   }
 
   /**
-   * Signed-in Mobile App scans the Website QR and approves login + auto clock-in.
+   * Signed-in Mobile App scans the Website Login QR and approves authentication only.
    */
   @Post('qr-challenge/:challengeId/approve')
   @UseGuards(JwtAuthGuard)
@@ -94,7 +113,7 @@ export class AuthController {
   }
 
   /**
-   * Log-Out (= Automatic Clock-Out).
+   * Log-Out (decoupled from attendance — never creates or modifies attendance records).
    */
   @Post('logout')
   @UseGuards(JwtAuthGuard)

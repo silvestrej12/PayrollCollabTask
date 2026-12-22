@@ -82,6 +82,40 @@ export class CreateQrChallengeDto {
   ttlSeconds?: number;
 }
 
+export class AdminPinLoginDto {
+  @IsString()
+  adminCode: string;
+
+  @IsString()
+  @Matches(/^\d{4,6}$/, {
+    message: 'Admin PIN must be 4 to 6 numeric digits.',
+  })
+  pin: string;
+}
+
+export class RegisterMobileAccountDto {
+  @IsEmail()
+  email: string;
+
+  @IsString()
+  @MinLength(6)
+  password: string;
+
+  @IsString()
+  firstName: string;
+
+  @IsString()
+  lastName: string;
+
+  @IsOptional()
+  @IsString()
+  employeeCode?: string;
+
+  @IsOptional()
+  @IsString()
+  contactNumber?: string;
+}
+
 export class SetClockPinDto {
   @IsString()
   @MinLength(6)

@@ -14,6 +14,10 @@ const DEFAULT_TTL_MS = 60_000; // 60 seconds
 export class QrChallengeService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private normalizeChallengeId(raw: string): string {
+    return raw.trim().replace(/^PAYLO:/i, '').trim();
+  }
+
   async create(autoClockIn = true, ttlMs = DEFAULT_TTL_MS, nowMs = Date.now()) {
     const now = new Date(nowMs);
     const expiresAt = new Date(nowMs + ttlMs);
@@ -47,7 +51,8 @@ export class QrChallengeService {
     };
   }
 
-  async getPending(challengeId: string, nowMs = Date.now()) {
+  async getPending(rawChallengeId: string, nowMs = Date.now()) {
+    const challengeId = this.normalizeChallengeId(rawChallengeId);
     const record = await this.prisma.qrLoginChallenge.findUnique({
       where: { challengeId },
     });
@@ -64,11 +69,12 @@ export class QrChallengeService {
   }
 
   async approve(
-    challengeId: string,
+    rawChallengeId: string,
     approvedById: string,
     approvedPayload: Prisma.InputJsonValue,
     nowMs = Date.now(),
   ) {
+    const challengeId = this.normalizeChallengeId(rawChallengeId);
     await this.getPending(challengeId, nowMs);
 
     return this.prisma.qrLoginChallenge.update({
@@ -85,7 +91,8 @@ export class QrChallengeService {
    * Polls a QR challenge. If APPROVED, atomically marks it CONSUMED,
    * clears the stored token payload, and returns it once to the website.
    */
-  async poll(challengeId: string, nowMs = Date.now()) {
+  async poll(rawChallengeId: string, nowMs = Date.now()) {
+    const challengeId = this.normalizeChallengeId(rawChallengeId);
     const record = await this.prisma.qrLoginChallenge.findUnique({
       where: { challengeId },
     });

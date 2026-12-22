@@ -1,4 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  OFFICIAL_SOURCES_EVENT,
+  OfficialReportSource,
+  SourceUpdateRequest,
+  formatReadableDate,
+  loadOfficialReportSources,
+  loadSourceUpdateRequests,
+  submitSourceUpdateRequest,
+} from '../lib/officialReportSources';
 import { StaffRole } from '../types/auth';
 
 const JOURNAL_LINES = [
@@ -42,40 +51,192 @@ const BRANCH_SUMMARIES = [
 
 interface ReportsPageProps {
   activeRole: StaffRole;
+  currentEmployeeCode?: string;
+  onOpenAdminApprovals?: () => void;
 }
 
-export function ReportsPage({ activeRole }: ReportsPageProps) {
+export function ReportsPage({
+  activeRole,
+  currentEmployeeCode = 'EMP-001',
+  onOpenAdminApprovals,
+}: ReportsPageProps) {
   const [exportedReport, setExportedReport] = useState<string | null>(null);
+  const [sources, setSources] = useState<OfficialReportSource[]>(() =>
+    loadOfficialReportSources(),
+  );
+  const [updateRequests, setUpdateRequests] = useState<SourceUpdateRequest[]>(
+    () => loadSourceUpdateRequests(),
+  );
+  const [viewedReportId, setViewedReportId] = useState<string | null>(null);
+  const [updatingReport, setUpdatingReport] =
+    useState<OfficialReportSource | null>(null);
+  const [approvalBanner, setApprovalBanner] = useState<string | null>(null);
+
+  // Update Source modal form fields
+  const [formReference, setFormReference] = useState('');
+  const [formAgency, setFormAgency] = useState('');
+  const [formUrl, setFormUrl] = useState('');
+  const [formPublishedDate, setFormPublishedDate] = useState('');
+  const [formEffectiveDate, setFormEffectiveDate] = useState('');
+  const [formUpdatedForNcr, setFormUpdatedForNcr] = useState(true);
+  const [formSummaryNote, setFormSummaryNote] = useState('');
+  const [formReason, setFormReason] = useState('');
+
+  useEffect(() => {
+    const sync = () => {
+      setSources(loadOfficialReportSources());
+      setUpdateRequests(loadSourceUpdateRequests());
+    };
+    window.addEventListener(OFFICIAL_SOURCES_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(OFFICIAL_SOURCES_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (updatingReport) setUpdatingReport(null);
+        else if (viewedReportId) setViewedReportId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [updatingReport, viewedReportId]);
+
+  const viewedReport = useMemo(
+    () => sources.find((s) => s.id === viewedReportId) ?? null,
+    [sources, viewedReportId],
+  );
+
+  const pendingByReportId = useMemo(() => {
+    const map = new Map<string, SourceUpdateRequest>();
+    for (const req of updateRequests) {
+      if (req.status === 'PENDING' && !map.has(req.reportId)) {
+        map.set(req.reportId, req);
+      }
+    }
+    return map;
+  }, [updateRequests]);
+
+  const latestReviewedByReportId = useMemo(() => {
+    const map = new Map<string, SourceUpdateRequest>();
+    for (const req of updateRequests) {
+      if (req.status !== 'PENDING' && !map.has(req.reportId)) {
+        map.set(req.reportId, req);
+      }
+    }
+    return map;
+  }, [updateRequests]);
+
+  const openUpdateModal = (report: OfficialReportSource) => {
+    setUpdatingReport(report);
+    setFormReference(report.sourceReference);
+    setFormAgency(report.agency);
+    setFormUrl(report.sourceUrl);
+    setFormPublishedDate(report.publishedDate);
+    setFormEffectiveDate(report.effectiveDate);
+    setFormUpdatedForNcr(report.isUpdatedForNcr);
+    setFormSummaryNote(report.easySummary.headline);
+    setFormReason('');
+  };
+
+  const handleSubmitSourceUpdate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!updatingReport || !formReference.trim() || !formPublishedDate) return;
+
+    const created = submitSourceUpdateRequest({
+      report: updatingReport,
+      requestedByCode: currentEmployeeCode,
+      requestedByRole: activeRole,
+      proposedSourceReference: formReference,
+      proposedAgency: formAgency,
+      proposedSourceUrl: formUrl,
+      proposedPublishedDate: formPublishedDate,
+      proposedEffectiveDate: formEffectiveDate || formPublishedDate,
+      proposedIsUpdatedForNcr: formUpdatedForNcr,
+      proposedSummaryNote: formSummaryNote,
+      reason:
+        formReason.trim() ||
+        'Submitted updated official NCR statutory source for Admin verification.',
+    });
+
+    setUpdateRequests(loadSourceUpdateRequests());
+    setUpdatingReport(null);
+    setApprovalBanner(
+      `Source update for "${created.reportTitle}" (Published: ${formatReadableDate(created.proposedPublishedDate)}) has been sent to the Admin Console for proper approval.`,
+    );
+  };
 
   const isEmployee = activeRole === 'EMPLOYEE';
-  const isBranchManager = activeRole === 'BRANCH_MANAGER';
 
   const totalDebits = JOURNAL_LINES.reduce((sum, l) => sum + l.debit, 0);
   const totalCredits = JOURNAL_LINES.reduce((sum, l) => sum + l.credit, 0);
 
   if (isEmployee) {
     return (
-      <section className="rounded-card border border-border bg-surface p-8 shadow-paylo">
-        <h2 className="text-xl font-bold text-ink">Personal tax certificate</h2>
-        <p className="mt-2 text-base text-muted">
+      <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+        <h2 className="text-xl font-bold text-slate-800">
+          Personal tax certificate
+        </h2>
+        <p className="mt-2 text-base text-slate-500">
           Company-wide financial reports and journal entries are restricted to
-          Owner, Accountant, and Payroll Officer roles. Your personal BIR Form
-          2316 and annual summary will appear here at year-end.
+          Admin accounts. Your personal BIR Form 2316 and annual summary will
+          appear here at year-end.
         </p>
       </section>
     );
   }
 
-  const visibleBranches = isBranchManager
-    ? BRANCH_SUMMARIES.filter((b) => b.branch.startsWith('Main Branch'))
-    : BRANCH_SUMMARIES;
+  const visibleBranches = BRANCH_SUMMARIES;
 
   return (
     <div className="space-y-7">
       {exportedReport && (
-        <div className="rounded-card border border-royal/30 bg-paid-bg px-6 py-4 text-base font-semibold text-paid-fg">
-          Prepared export for <strong>{exportedReport}</strong> (CSV ready for
-          BIR / agency filing).
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-royal/30 bg-paid-bg px-6 py-4 text-base font-semibold text-paid-fg"
+        >
+          <span>
+            Prepared export for <strong>{exportedReport}</strong> (CSV ready for
+            BIR / agency filing).
+          </span>
+          <button
+            type="button"
+            onClick={() => setExportedReport(null)}
+            className="text-sm font-bold underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {approvalBanner && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-border bg-pending-bg px-6 py-4 text-base font-semibold text-pending-fg"
+        >
+          <span>{approvalBanner}</span>
+          <div className="flex items-center gap-3">
+            {onOpenAdminApprovals && (
+              <button
+                type="button"
+                onClick={onOpenAdminApprovals}
+                className="h-9 rounded-btn bg-navy px-4 text-xs font-bold text-white hover:brightness-110"
+              >
+                Open Admin Approvals
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setApprovalBanner(null)}
+              className="text-sm font-bold underline"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
 
@@ -108,7 +269,9 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
                 <th className="px-4 py-3.5 text-right">Headcount</th>
                 <th className="px-4 py-3.5 text-right">Gross salaries</th>
                 <th className="px-4 py-3.5 text-right">Employer shares</th>
-                <th className="px-6 py-3.5 text-right">Net salaries payable</th>
+                <th className="px-6 py-3.5 text-right text-green-500">
+                  Net salaries payable
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border text-base">
@@ -124,7 +287,7 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
                   <td className="px-4 py-4 text-right tabular-nums text-muted">
                     ₱{row.employerContrib.toLocaleString('en-PH', { minimumFractionDigits: 2 })}
                   </td>
-                  <td className="px-6 py-4 text-right font-bold tabular-nums text-ink">
+                  <td className="px-6 py-4 text-right font-bold tabular-nums text-green-500">
                     ₱{row.netPay.toLocaleString('en-PH', { minimumFractionDigits: 2 })}
                   </td>
                 </tr>
@@ -135,8 +298,7 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
       </section>
 
       {/* Auto-Generated Double-Entry Journal Entry */}
-      {!isBranchManager && (
-        <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
+      <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
           <div className="flex flex-wrap items-center justify-between gap-4 p-6">
             <div>
               <h2 className="text-xl font-bold text-ink">
@@ -197,44 +359,521 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
               </tbody>
             </table>
           </div>
+      </section>
+
+      {/* Official NCR Minimum Wage & Statutory Fees Report Computations */}
+      <section className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-bold text-ink">
+                Official minimum wage &amp; statutory fee computations (NCR)
+              </h2>
+              <p className="mt-1 text-base text-muted">
+                View official computations with plain-English summaries, verify
+                NCR source publish dates, or submit source updates to Admin for
+                approval.
+              </p>
+            </div>
+            <span className="inline-flex items-center rounded-full bg-paid-bg px-3.5 py-1.5 text-sm font-bold text-paid-fg">
+              NCR Reference Standard
+            </span>
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-2">
+            {sources.map((report) => {
+              const pendingReq = pendingByReportId.get(report.id);
+              const latestReviewed = latestReviewedByReportId.get(report.id);
+
+              return (
+                <article
+                  key={report.id}
+                  className="flex flex-col justify-between rounded-card border border-border bg-surface p-6 shadow-paylo"
+                >
+                  <div>
+                    {/* Top Status Badges */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-bold ${
+                          report.isUpdatedForNcr
+                            ? 'bg-paid-bg text-paid-fg'
+                            : 'bg-error-bg text-error-fg'
+                        }`}
+                      >
+                        {report.isUpdatedForNcr
+                          ? 'Updated for NCR'
+                          : 'Needs NCR Update'}
+                      </span>
+                      <span className="inline-flex items-center rounded-full bg-bg px-3 py-1 text-xs font-semibold text-muted">
+                        Published: {formatReadableDate(report.publishedDate)}
+                      </span>
+                      {pendingReq && (
+                        <span className="inline-flex items-center rounded-full bg-pending-bg px-3 py-1 text-xs font-bold text-pending-fg">
+                          Pending Admin Approval
+                        </span>
+                      )}
+                    </div>
+
+                    <h3 className="mt-3 text-lg font-bold text-ink">
+                      {report.title}
+                    </h3>
+                    <p className="mt-1.5 text-sm text-muted">
+                      {report.shortDesc}
+                    </p>
+
+                    {/* Official Source Metadata Box */}
+                    <dl className="mt-4 space-y-1.5 rounded-input border border-border bg-bg p-3.5 text-sm">
+                      <div className="flex flex-wrap justify-between gap-2">
+                        <dt className="font-semibold text-muted">Source</dt>
+                        <dd className="text-right font-bold text-ink">
+                          {report.sourceReference}
+                        </dd>
+                      </div>
+                      <div className="flex flex-wrap justify-between gap-2">
+                        <dt className="font-semibold text-muted">
+                          Region / Scope
+                        </dt>
+                        <dd className="text-right font-semibold text-ink">
+                          {report.regionScope}
+                        </dd>
+                      </div>
+                      <div className="flex flex-wrap justify-between gap-2">
+                        <dt className="font-semibold text-muted">
+                          Date Published
+                        </dt>
+                        <dd className="text-right tabular-nums font-semibold text-ink">
+                          {formatReadableDate(report.publishedDate)} (Effective{' '}
+                          {formatReadableDate(report.effectiveDate)})
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {pendingReq && (
+                      <p className="mt-3 rounded-input bg-pending-bg px-3.5 py-2 text-xs font-semibold text-pending-fg">
+                        Update submitted by {pendingReq.requestedByCode} (
+                        {pendingReq.proposedSourceReference} &middot; Published{' '}
+                        {formatReadableDate(pendingReq.proposedPublishedDate)})
+                        — awaiting Admin approval.
+                      </p>
+                    )}
+
+                    {!pendingReq && latestReviewed && (
+                      <p className="mt-3 text-xs text-muted">
+                        Last review:{' '}
+                        <span
+                          className={
+                            latestReviewed.status === 'APPROVED'
+                              ? 'font-bold text-success-fg'
+                              : 'font-bold text-error-fg'
+                          }
+                        >
+                          {latestReviewed.status}
+                        </span>{' '}
+                        by {latestReviewed.reviewedByCode ?? 'Admin'} on{' '}
+                        {formatReadableDate(
+                          latestReviewed.reviewedAt ?? report.lastVerifiedAt,
+                        )}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Action Buttons */}
+                  <div className="mt-5 flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setViewedReportId(report.id)}
+                      className="h-11 flex-1 rounded-btn bg-violet px-4 text-base font-extrabold text-violet-ink transition hover:brightness-95"
+                    >
+                      View report
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openUpdateModal(report)}
+                      className="h-11 rounded-btn border border-border bg-bg px-4 text-sm font-bold text-ink transition hover:border-royal hover:text-royal"
+                    >
+                      Update source
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         </section>
+
+      {/* VIEW REPORT MODAL (Easy-to-Understand Summary + Official Computations) */}
+      {viewedReport && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="view-report-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        >
+          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-card border border-border bg-surface p-6 shadow-2xl md:p-8">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${
+                      viewedReport.isUpdatedForNcr
+                        ? 'bg-paid-bg text-paid-fg'
+                        : 'bg-error-bg text-error-fg'
+                    }`}
+                  >
+                    {viewedReport.isUpdatedForNcr
+                      ? 'Updated for NCR'
+                      : 'Needs NCR Update'}
+                  </span>
+                  <span className="inline-flex rounded-full bg-bg px-3 py-1 text-xs font-semibold text-muted">
+                    Published: {formatReadableDate(viewedReport.publishedDate)}
+                  </span>
+                  <span className="inline-flex rounded-full bg-bg px-3 py-1 text-xs font-semibold text-muted">
+                    Effective: {formatReadableDate(viewedReport.effectiveDate)}
+                  </span>
+                </div>
+                <h2
+                  id="view-report-title"
+                  className="mt-2.5 text-2xl font-extrabold text-ink"
+                >
+                  {viewedReport.title}
+                </h2>
+                <p className="mt-1 text-sm text-muted">
+                  Official Source:{' '}
+                  <strong className="text-ink">
+                    {viewedReport.sourceReference}
+                  </strong>{' '}
+                  &middot; {viewedReport.agency} &middot;{' '}
+                  {viewedReport.regionScope}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openUpdateModal(viewedReport)}
+                  className="h-10 rounded-btn border border-border bg-bg px-4 text-sm font-bold text-ink hover:border-royal hover:text-royal"
+                >
+                  Update source
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewedReportId(null)}
+                  className="h-10 rounded-btn bg-navy px-4 text-sm font-bold text-white hover:brightness-110"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {/* Easy-to-Understand Summarization */}
+            <section className="mt-6 rounded-card border border-royal/30 bg-paid-bg/50 p-5">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-royal">
+                Quick Summary &bull; Easy to Understand
+              </p>
+              <h3 className="mt-1 text-lg font-extrabold text-ink">
+                {viewedReport.easySummary.headline}
+              </h3>
+              <p className="mt-2 text-base text-ink/90">
+                {viewedReport.easySummary.plainExplanation}
+              </p>
+
+              {/* 3 Highlight Metrics */}
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                {viewedReport.easySummary.metrics.map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="rounded-input border border-border bg-surface p-3.5"
+                  >
+                    <p className="text-xs font-bold uppercase tracking-wide text-muted">
+                      {metric.label}
+                    </p>
+                    <p className="mt-1 text-xl font-extrabold tabular-nums text-ink">
+                      {metric.value}
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted">{metric.helper}</p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Plain-English Key Takeaways */}
+              <ul className="mt-4 space-y-1.5 text-sm text-ink">
+                {viewedReport.easySummary.keyTakeaways.map((point) => (
+                  <li key={point} className="flex items-start gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-royal"
+                    />
+                    <span>{point}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            {/* Official Computation Breakdown Table */}
+            <section className="mt-6 overflow-hidden rounded-card border border-border bg-surface">
+              <div className="border-b border-border bg-bg px-5 py-3.5">
+                <h3 className="text-base font-bold text-ink">
+                  Official Computation Schedule
+                </h3>
+                <p className="text-xs text-muted">
+                  Exact statutory formulas &amp; fees applied by the Paylo
+                  payroll engine.
+                </p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border bg-bg/60 font-semibold text-muted">
+                      <th className="px-4 py-3">Category</th>
+                      <th className="px-4 py-3">Basis</th>
+                      <th className="px-4 py-3">Official Formula / Rate</th>
+                      <th className="px-4 py-3">Computed Amount</th>
+                      <th className="px-4 py-3">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {viewedReport.computationRows.map((row) => (
+                      <tr key={row.category} className="hover:bg-bg/40">
+                        <td className="px-4 py-3 font-bold text-ink">
+                          {row.category}
+                        </td>
+                        <td className="px-4 py-3 text-muted">{row.basis}</td>
+                        <td className="px-4 py-3 font-semibold tabular-nums text-ink">
+                          {row.formulaOrRate}
+                        </td>
+                        <td className="px-4 py-3 font-bold tabular-nums text-royal">
+                          {row.computedAmount}
+                        </td>
+                        <td className="px-4 py-3 text-muted">{row.notes}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            {/* Worked Sample Computation */}
+            <section className="mt-6 rounded-card border border-border bg-bg p-5">
+              <h3 className="text-base font-bold text-ink">
+                Step-by-Step Sample Computation:{' '}
+                {viewedReport.workedExample.title}
+              </h3>
+              <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-ink">
+                {viewedReport.workedExample.steps.map((step) => (
+                  <li key={step} className="tabular-nums">
+                    {step}
+                  </li>
+                ))}
+              </ol>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5">
+                <span className="text-sm font-bold text-muted">
+                  {viewedReport.workedExample.resultLabel}
+                </span>
+                <span className="text-xl font-extrabold tabular-nums text-ink">
+                  {viewedReport.workedExample.resultValue}
+                </span>
+              </div>
+            </section>
+
+            {/* Source Verification Footer */}
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+              <span>
+                Last verified by <strong>{viewedReport.lastVerifiedBy}</strong>{' '}
+                on {formatReadableDate(viewedReport.lastVerifiedAt)} &middot;{' '}
+                Reference URL:{' '}
+                <a
+                  href={viewedReport.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-bold text-royal underline"
+                >
+                  {viewedReport.sourceUrl}
+                </a>
+              </span>
+              {pendingByReportId.get(viewedReport.id) && (
+                <span className="rounded-full bg-pending-bg px-3 py-1 font-bold text-pending-fg">
+                  Source update awaiting Admin approval
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
-      {/* Government & BIR Report Exports */}
-      {!isBranchManager && (
-        <section className="grid gap-5 md:grid-cols-3">
-          {[
-            {
-              title: 'BIR Form 1601-C',
-              desc: 'Monthly withholding tax on compensation summary.',
-            },
-            {
-              title: 'BIR Form 2316',
-              desc: 'Employee annual compensation and tax certificate.',
-            },
-            {
-              title: 'SSS / PhilHealth / Pag-IBIG',
-              desc: 'Monthly remittance schedules split by EE and ER shares.',
-            },
-          ].map((item) => (
-            <div
-              key={item.title}
-              className="flex flex-col justify-between rounded-card border border-border bg-surface p-6 shadow-paylo"
-            >
-              <div>
-                <h3 className="text-lg font-bold text-ink">{item.title}</h3>
-                <p className="mt-2 text-base text-muted">{item.desc}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setExportedReport(item.title)}
-                className="mt-5 h-11 w-full rounded-btn bg-violet px-4 text-base font-extrabold text-violet-ink transition hover:brightness-95"
+      {/* UPDATE SOURCE MODAL (Submits to Admin for Proper Approval) */}
+      {updatingReport && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="update-source-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+        >
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-card border border-border bg-surface p-6 shadow-2xl">
+            <div className="border-b border-border pb-4">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-royal">
+                Statutory Source Update &bull; Admin Approval Required
+              </p>
+              <h2
+                id="update-source-title"
+                className="mt-1 text-xl font-extrabold text-ink"
               >
-                Prepare report
-              </button>
+                Update Source: {updatingReport.title}
+              </h2>
+              <p className="mt-1 text-sm text-muted">
+                Changes do not go live immediately. Your update will be sent to
+                the Admin Console for review and official approval.
+              </p>
             </div>
-          ))}
-        </section>
+
+            <form onSubmit={handleSubmitSourceUpdate} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="src-ref"
+                  className="block text-sm font-bold text-ink"
+                >
+                  Official Source / Wage Order / Circular Reference
+                </label>
+                <input
+                  id="src-ref"
+                  type="text"
+                  required
+                  value={formReference}
+                  onChange={(e) => setFormReference(e.target.value)}
+                  placeholder="e.g., Wage Order No. NCR-26 (DOLE-RTWPB-NCR)"
+                  className="mt-1 h-11 w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="src-agency"
+                  className="block text-sm font-bold text-ink"
+                >
+                  Issuing Agency
+                </label>
+                <input
+                  id="src-agency"
+                  type="text"
+                  required
+                  value={formAgency}
+                  onChange={(e) => setFormAgency(e.target.value)}
+                  className="mt-1 h-11 w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink"
+                />
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="src-published-date"
+                    className="block text-sm font-bold text-ink"
+                  >
+                    Date Published
+                  </label>
+                  <input
+                    id="src-published-date"
+                    type="date"
+                    required
+                    value={formPublishedDate}
+                    onChange={(e) => setFormPublishedDate(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="src-effective-date"
+                    className="block text-sm font-bold text-ink"
+                  >
+                    Effective Date
+                  </label>
+                  <input
+                    id="src-effective-date"
+                    type="date"
+                    required
+                    value={formEffectiveDate}
+                    onChange={(e) => setFormEffectiveDate(e.target.value)}
+                    className="mt-1 h-11 w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="src-url"
+                  className="block text-sm font-bold text-ink"
+                >
+                  Official Publication URL
+                </label>
+                <input
+                  id="src-url"
+                  type="url"
+                  value={formUrl}
+                  onChange={(e) => setFormUrl(e.target.value)}
+                  placeholder="https://nwpc.dole.gov.ph/..."
+                  className="mt-1 h-11 w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink"
+                />
+              </div>
+
+              <label className="flex items-center gap-3 rounded-input border border-border bg-bg px-4 py-3 text-sm font-semibold text-ink">
+                <input
+                  type="checkbox"
+                  checked={formUpdatedForNcr}
+                  onChange={(e) => setFormUpdatedForNcr(e.target.checked)}
+                  className="h-4 w-4 rounded border-border"
+                />
+                <span>Confirm this source is updated and valid for NCR</span>
+              </label>
+
+              <div>
+                <label
+                  htmlFor="src-summary-note"
+                  className="block text-sm font-bold text-ink"
+                >
+                  Updated Plain-English Summary (Headline / Rate Change)
+                </label>
+                <textarea
+                  id="src-summary-note"
+                  rows={2}
+                  value={formSummaryNote}
+                  onChange={(e) => setFormSummaryNote(e.target.value)}
+                  placeholder="e.g., NCR Non-Agriculture minimum wage increased to ₱695/day effective July 2025."
+                  className="mt-1 w-full rounded-input border border-border bg-bg p-3 text-sm text-ink"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="src-reason"
+                  className="block text-sm font-bold text-ink"
+                >
+                  Reason / Reference Notes for Admin Approval
+                </label>
+                <textarea
+                  id="src-reason"
+                  rows={2}
+                  required
+                  value={formReason}
+                  onChange={(e) => setFormReason(e.target.value)}
+                  placeholder="Explain what changed in the latest DOLE/BIR/SSS/PhilHealth/HDMF issuance..."
+                  className="mt-1 w-full rounded-input border border-border bg-bg p-3 text-sm text-ink"
+                />
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-3 border-t border-border pt-4">
+                <button
+                  type="button"
+                  onClick={() => setUpdatingReport(null)}
+                  className="h-11 rounded-btn border border-border bg-bg px-5 text-sm font-bold text-ink hover:bg-surface"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="h-11 rounded-btn bg-violet px-6 text-sm font-extrabold text-violet-ink hover:brightness-95"
+                >
+                  Submit to Admin for Approval
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,17 +1,17 @@
-export type StaffRole =
-  | 'OWNER'
-  | 'ACCOUNTANT'
-  | 'PAYROLL_OFFICER'
-  | 'BRANCH_MANAGER'
-  | 'EMPLOYEE';
+export type StaffRole = 'ADMIN' | 'EMPLOYEE';
 
 export const STAFF_ROLE_LABELS: Record<StaffRole, string> = {
-  OWNER: 'Owner',
-  ACCOUNTANT: 'Accountant',
-  PAYROLL_OFFICER: 'Payroll Officer',
-  BRANCH_MANAGER: 'Branch Manager',
+  ADMIN: 'Admin',
   EMPLOYEE: 'Employee',
 };
+
+export type BranchScope = 'ALL' | 'MAIN' | 'MND';
+
+export type PayrollRunStatus = 'DRAFT' | 'APPROVED';
+
+export function normalizeStaffRole(role?: string | null): StaffRole {
+  return role === 'EMPLOYEE' ? 'EMPLOYEE' : 'ADMIN';
+}
 
 export interface AttendanceLogItem {
   id: string;

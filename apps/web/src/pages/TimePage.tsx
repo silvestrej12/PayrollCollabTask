@@ -1,14 +1,26 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AttendanceQrSvg } from '../assets/svg';
 import { AttendanceLogItem, StaffRole } from '../types/auth';
+
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
+
+type CorrectionTypeLabel =
+  | 'Missed punch'
+  | 'Wrong punch'
+  | 'Official business'
+  | 'WFH'
+  | 'Overtime';
 
 interface PendingRequest {
   id: string;
   employeeCode: string;
   employeeName: string;
   branch: string;
-  type: 'Attendance Correction' | 'Overtime (2h)' | 'Leave (SIL)';
+  type: CorrectionTypeLabel;
   date: string;
   reason: string;
+  attachmentUrl?: string;
   status: 'Pending' | 'Approved' | 'Rejected';
 }
 
@@ -18,9 +30,9 @@ const INITIAL_REQUESTS: PendingRequest[] = [
     employeeCode: 'EMP-TEST',
     employeeName: 'Juan Dela Cruz',
     branch: 'Main Branch',
-    type: 'Attendance Correction',
+    type: 'Missed punch',
     date: '2026-12-14',
-    reason: 'Store Wi-Fi dropped at 5:02 PM before clicking Log out.',
+    reason: 'Phone battery died before scanning QR time-out at 5:02 PM.',
     status: 'Pending',
   },
   {
@@ -28,9 +40,9 @@ const INITIAL_REQUESTS: PendingRequest[] = [
     employeeCode: 'EMP-014',
     employeeName: 'Jose Reyes',
     branch: 'Mandaue Branch',
-    type: 'Overtime (2h)',
+    type: 'Overtime',
     date: '2026-12-13',
-    reason: 'Year-end inventory restocking and cash count.',
+    reason: 'Year-end inventory restocking and cash count (2h OT).',
     status: 'Pending',
   },
   {
@@ -38,9 +50,9 @@ const INITIAL_REQUESTS: PendingRequest[] = [
     employeeCode: 'EMP-004',
     employeeName: 'Liza Mendoza',
     branch: 'Main Branch',
-    type: 'Leave (SIL)',
+    type: 'Official business',
     date: '2026-12-18',
-    reason: 'Personal family errand (1 day SIL).',
+    reason: 'Client delivery and bank deposit at Cebu Business Park.',
     status: 'Pending',
   },
 ];
@@ -56,32 +68,76 @@ const manilaTimeFormatter = new Intl.DateTimeFormat('en-PH', {
 interface TimePageProps {
   activeRole: StaffRole;
   currentEmployeeCode: string;
+  accessToken?: string | null;
   logs: AttendanceLogItem[];
 }
 
 export function TimePage({
   activeRole,
   currentEmployeeCode,
+  accessToken,
   logs,
 }: TimePageProps) {
   const [requests, setRequests] = useState<PendingRequest[]>(INITIAL_REQUESTS);
-  const [reqType, setReqType] = useState<PendingRequest['type']>(
-    'Attendance Correction',
-  );
+  const [reqType, setReqType] = useState<CorrectionTypeLabel>('Missed punch');
   const [reqDate, setReqDate] = useState('2026-12-17');
   const [reqReason, setReqReason] = useState('');
+  const [reqAttachment, setReqAttachment] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [attendanceQr, setAttendanceQr] = useState<{
+    qrPayload: string;
+    expiresAt: string;
+    ttlSeconds: number;
+  } | null>(null);
+  const [qrSecondsLeft, setQrSecondsLeft] = useState(60);
 
-  const isAccountant = activeRole === 'ACCOUNTANT';
-  const canApproveOthers =
-    activeRole === 'OWNER' || activeRole === 'BRANCH_MANAGER';
+  const fetchAttendanceQr = useCallback(async () => {
+    if (!accessToken) return;
+    try {
+      const res = await fetch(`${API_BASE}/attendance/qr-token`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({}),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        qrPayload: string;
+        expiresAt: string;
+        ttlSeconds: number;
+      };
+      setAttendanceQr(data);
+      setQrSecondsLeft(data.ttlSeconds);
+    } catch {
+      // Ignore offline errors in demo mode
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    void fetchAttendanceQr();
+  }, [fetchAttendanceQr]);
+
+  useEffect(() => {
+    if (!attendanceQr) return;
+    const timer = window.setInterval(() => {
+      setQrSecondsLeft((prev) => {
+        if (prev <= 1) {
+          void fetchAttendanceQr();
+          return attendanceQr.ttlSeconds;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [attendanceQr, fetchAttendanceQr]);
+
+  const canApproveOthers = activeRole === 'ADMIN';
 
   const visibleRequests = requests.filter((r) => {
     if (activeRole === 'EMPLOYEE') {
       return r.employeeCode === currentEmployeeCode;
-    }
-    if (activeRole === 'BRANCH_MANAGER') {
-      return r.branch === 'Main Branch';
     }
     return true;
   });
@@ -98,13 +154,15 @@ export function TimePage({
       type: reqType,
       date: reqDate,
       reason: reqReason.trim(),
+      attachmentUrl: reqAttachment.trim() || undefined,
       status: 'Pending',
     };
 
     setRequests((prev) => [created, ...prev]);
     setReqReason('');
+    setReqAttachment('');
     setFeedback(
-      'Request submitted. Self-approval is disabled—another authorized approver must review it.',
+      'Correction request submitted. Only supervisor-approved records are counted by payroll.',
     );
   };
 
@@ -112,10 +170,8 @@ export function TimePage({
     req: PendingRequest,
     decision: 'Approved' | 'Rejected',
   ) => {
-    if (isAccountant) {
-      setFeedback(
-        'Blocked: Accountants are not permitted to edit or approve attendance records.',
-      );
+    if (!canApproveOthers) {
+      setFeedback('Only Admin accounts can approve or reject attendance requests.');
       return;
     }
 
@@ -138,12 +194,6 @@ export function TimePage({
 
   return (
     <div className="space-y-7">
-      {isAccountant && (
-        <div className="rounded-card border border-error-fg/20 bg-error-bg px-6 py-4 text-base font-semibold text-error-fg">
-          Accountant guardrail: You have read-only visibility into attendance.
-          Editing or approving attendance corrections is disabled.
-        </div>
-      )}
 
       {feedback && (
         <div className="rounded-card border border-royal/30 bg-paid-bg px-6 py-4 text-base font-semibold text-paid-fg">
@@ -152,39 +202,80 @@ export function TimePage({
       )}
 
       <div className="grid gap-6 lg:grid-cols-12">
-        {/* Left: Personal Shift Log */}
-        <section className="rounded-card border border-border bg-surface p-7 shadow-paylo lg:col-span-5">
-          <h2 className="text-xl font-bold text-ink">
-            My shift punches (Asia/Manila)
-          </h2>
-          <p className="mt-1 text-base text-muted">
-            Recorded automatically on Sign in and Log out. Raw punches are
-            immutable.
-          </p>
-
-          {logs.length > 0 ? (
-            <ul className="mt-5 divide-y divide-border text-base">
-              {logs.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex items-center justify-between py-3.5"
-                >
-                  <span className="font-semibold text-ink">
-                    {item.eventType === 'CLOCK_IN'
-                      ? 'Sign in → Clock in'
-                      : 'Log out → Auto clock out'}
-                  </span>
-                  <span className="tabular-nums text-muted">
-                    {manilaTimeFormatter.format(new Date(item.occurredAt))}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-5 rounded-input bg-bg p-4 text-base text-muted">
-              No punches recorded in this browser session yet.
+        {/* Left: Rotating Attendance QR + Personal Shift Log */}
+        <section className="space-y-6 rounded-card border border-border bg-surface p-7 shadow-paylo lg:col-span-5">
+          <div>
+            <h2 className="text-xl font-bold text-ink">
+              Attendance QR (Time In / Time Out)
+            </h2>
+            <p className="mt-1 text-base text-muted">
+              Scan with the mobile app to explicitly Time In (1st scan) or Time
+              Out (2nd scan). Rotates automatically to prevent screenshot reuse.
             </p>
-          )}
+            {attendanceQr ? (
+              <div className="mt-4 flex flex-col items-center rounded-input border border-border bg-bg p-4">
+                <div className="rounded-xl bg-white p-2">
+                  <AttendanceQrSvg
+                    value={attendanceQr.qrPayload}
+                    size={180}
+                    level="M"
+                    marginSize={2}
+                  />
+                </div>
+                <div className="mt-3 flex w-full items-center justify-between text-sm text-muted">
+                  <span className="tabular-nums">
+                    Rotates in <strong>{qrSecondsLeft}s</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchAttendanceQr()}
+                    className="font-bold text-royal hover:underline"
+                  >
+                    Refresh QR
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-3 rounded-input bg-bg p-3 text-sm text-muted">
+                Sign in with an API session to display live rotating Attendance
+                QR tokens.
+              </p>
+            )}
+          </div>
+
+          <div className="border-t border-border pt-5">
+            <h3 className="text-lg font-bold text-ink">
+              My shift punches (Asia/Manila)
+            </h3>
+            <p className="mt-1 text-sm text-muted">
+              Recorded exclusively via validated QR scans. Raw punches are
+              immutable.
+            </p>
+
+            {logs.length > 0 ? (
+              <ul className="mt-4 divide-y divide-border text-base">
+                {logs.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-center justify-between py-3"
+                  >
+                    <span className="font-semibold text-ink">
+                      {item.eventType === 'CLOCK_IN'
+                        ? 'QR Scan → Time in'
+                        : 'QR Scan → Time out'}
+                    </span>
+                    <span className="tabular-nums text-muted">
+                      {manilaTimeFormatter.format(new Date(item.occurredAt))}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-4 rounded-input bg-bg p-4 text-sm text-muted">
+                No QR punches recorded in this session yet.
+              </p>
+            )}
+          </div>
         </section>
 
         {/* Right: Submit Personal Correction / OT / Leave Request (All 5 Roles) */}
@@ -210,15 +301,15 @@ export function TimePage({
                   id="time-req-type"
                   value={reqType}
                   onChange={(e) =>
-                    setReqType(e.target.value as PendingRequest['type'])
+                    setReqType(e.target.value as CorrectionTypeLabel)
                   }
                   className="mt-1.5 h-12 w-full rounded-input border border-border bg-bg px-4 text-base text-ink"
                 >
-                  <option value="Attendance Correction">
-                    Attendance correction
-                  </option>
-                  <option value="Overtime (2h)">Overtime request</option>
-                  <option value="Leave (SIL)">Service incentive leave</option>
+                  <option value="Missed punch">Missed punch</option>
+                  <option value="Wrong punch">Wrong punch</option>
+                  <option value="Official business">Official business</option>
+                  <option value="WFH">Work from home (WFH)</option>
+                  <option value="Overtime">Overtime</option>
                 </select>
               </div>
 
@@ -257,6 +348,23 @@ export function TimePage({
               />
             </div>
 
+            <div>
+              <label
+                htmlFor="time-req-attachment"
+                className="block text-base font-bold text-ink"
+              >
+                Attachment URL (optional)
+              </label>
+              <input
+                id="time-req-attachment"
+                type="url"
+                value={reqAttachment}
+                onChange={(e) => setReqAttachment(e.target.value)}
+                placeholder="https://... (supporting screenshot, OB form, or approval note)"
+                className="mt-1.5 h-12 w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted/70"
+              />
+            </div>
+
             <button
               type="submit"
               className="h-12 rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-95"
@@ -274,9 +382,7 @@ export function TimePage({
             Attendance, OT &amp; leave queue
           </h2>
           <p className="mt-1 text-base text-muted">
-            {activeRole === 'BRANCH_MANAGER'
-              ? 'Showing requests strictly within your home branch (Main Branch).'
-              : 'Self-approval is blocked for every role.'}
+            Self-approval is blocked for every role.
           </p>
         </div>
 

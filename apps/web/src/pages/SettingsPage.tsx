@@ -16,7 +16,7 @@ export function SettingsPage({ activeRole }: SettingsPageProps) {
   >('SPLIT_50_50');
   const [saved, setSaved] = useState(false);
 
-  const canEdit = activeRole === 'OWNER' || activeRole === 'ACCOUNTANT';
+  const canEdit = activeRole === 'ADMIN';
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();

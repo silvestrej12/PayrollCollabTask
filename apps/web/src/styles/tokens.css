@@ -1,0 +1,34 @@
+:root {
+  /* Brand (Deep Navy Sidebar + Royal Blue Actions) */
+  --navy: #0d356b;            /* sidebar & deep structure */
+  --blue: #1d70d6;            /* primary button & active nav */
+  --violet: #1d70d6;          /* unified primary CTA */
+  --violet-strong: #0e529d;   /* net pay & strong blue highlight */
+  --violet-ink: #ffffff;      /* white text on primary CTA */
+  --violet-50: #eef5fc;       /* ice blue tint */
+  --violet-100: #dbeafe;      /* soft blue tint */
+  --violet-700: #0e529d;      /* deep blue text */
+
+  /* Neutrals (Ice-Blue SaaS Canvas) */
+  --bg: #eff5fb;              /* main canvas */
+  --surface: #ffffff;         /* white panels & cards */
+  --border: #dce6f2;          /* soft blue-slate border */
+  --ink: #0f2544;             /* primary navy-ink text */
+  --muted: #5b708b;           /* secondary slate text */
+
+  /* Semantic Status */
+  --paid-bg: #dcfce7;
+  --paid-fg: #15803d;
+  --pend-bg: #fef3c7;
+  --pend-fg: #92400e;
+  --error-bg: #fee2e2;
+  --error-fg: #b91c1c;
+  --success-fg: #15803d;
+  --warning-fg: #92400e;
+
+  /* Shape & Elevation */
+  --radius-card: 16px;
+  --radius-btn: 10px;
+  --radius-input: 10px;
+  --shadow: 0 1px 2px rgba(13, 53, 107, 0.05), 0 4px 14px rgba(13, 53, 107, 0.03);
+}
