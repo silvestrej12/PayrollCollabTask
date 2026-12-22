@@ -342,14 +342,14 @@ export function AttendanceCalendar({
   return (
     <>
       <section className="rounded-card border border-border bg-surface p-5 shadow-paylo">
-        {/* Calendar Header (styled like dark monthly calendar) */}
+        {/* Calendar Header (Paylo PH v2.1) */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <button
               type="button"
               aria-label="Previous month"
               onClick={goToPrevMonth}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-bg text-ink transition active:scale-95"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-bg text-ink transition active:scale-95"
             >
               <svg
                 aria-hidden="true"
@@ -378,7 +378,7 @@ export function AttendanceCalendar({
               type="button"
               onClick={() => void loadAttendance()}
               disabled={loading}
-              className="rounded-full bg-bg px-3 py-1.5 text-xs font-bold text-muted transition active:scale-95 disabled:opacity-50"
+              className="rounded-full border border-border bg-bg px-3 py-1.5 text-xs font-bold text-ink transition active:scale-95 disabled:opacity-50"
             >
               {loading ? '...' : 'Refresh'}
             </button>
@@ -387,7 +387,7 @@ export function AttendanceCalendar({
               type="button"
               aria-label="Next month"
               onClick={goToNextMonth}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-bg text-ink transition active:scale-95"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-border bg-bg text-ink transition active:scale-95"
             >
               <svg
                 aria-hidden="true"
@@ -405,17 +405,17 @@ export function AttendanceCalendar({
           </div>
         </div>
 
-        {/* Weekday Headers */}
-        <div className="mt-5 grid grid-cols-7 text-center text-xs font-semibold text-muted">
+        {/* Weekday Headers (#e9f0f8 v2.1 Table Header Tint) */}
+        <div className="mt-4 grid grid-cols-7 rounded-input bg-[#e9f0f8] py-1.5 text-center text-xs font-bold text-muted">
           {WEEKDAYS.map((wd, idx) => (
-            <span key={`${wd}-${idx}`} className="py-1">
+            <span key={`${wd}-${idx}`} className="py-0.5">
               {wd}
             </span>
           ))}
         </div>
 
         {/* Monthly Days Grid */}
-        <div className="mt-2 grid grid-cols-7 gap-y-2 text-center">
+        <div className="mt-2.5 grid grid-cols-7 gap-y-2 text-center">
           {cells.map((cell, idx) => {
             if (cell.day === null || !cell.dateKey) {
               return <div key={`empty-${idx}`} className="h-10" />;
@@ -427,22 +427,22 @@ export function AttendanceCalendar({
               status === 'partial' ||
               status === 'absent';
 
-            let circleClass = 'text-ink/90 hover:bg-bg';
+            let circleClass = 'text-ink hover:bg-bg';
             if (status === 'completed') {
               circleClass =
-                'bg-emerald-500 text-white font-extrabold shadow-sm';
+                'bg-[#15803d] text-white font-extrabold shadow-sm';
             } else if (status === 'absent') {
-              circleClass = 'bg-rose-500/85 text-white font-bold';
+              circleClass = 'bg-[#b91c1c] text-white font-bold';
             } else if (status === 'partial') {
               circleClass =
-                'bg-amber-500/90 text-white font-bold shadow-sm';
+                'bg-[#d97706] text-white font-bold shadow-sm';
             } else if (cell.isToday) {
               circleClass = 'bg-royal text-white font-extrabold shadow-sm';
             }
 
             const todayRing =
               cell.isToday && status !== 'none'
-                ? 'ring-2 ring-white ring-offset-2 ring-offset-surface'
+                ? 'ring-2 ring-royal ring-offset-2 ring-offset-surface'
                 : '';
 
             return (
@@ -473,36 +473,36 @@ export function AttendanceCalendar({
         {/* Legend */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3.5 text-xs font-semibold text-muted">
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            <span className="h-2.5 w-2.5 rounded-full bg-[#15803d]" />
             Completed (8h+)
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+            <span className="h-2.5 w-2.5 rounded-full bg-[#b91c1c]" />
             Absent
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+            <span className="h-2.5 w-2.5 rounded-full bg-[#d97706]" />
             In progress / &lt;8h
           </span>
         </div>
 
         {/* Monthly Totals */}
         <div className="mt-3 grid grid-cols-3 gap-2">
-          <div className="rounded-input bg-bg px-3 py-2 text-center">
+          <div className="rounded-input border border-border bg-paid-bg/50 px-3 py-2 text-center">
             <p className="text-[11px] font-semibold text-muted">Completed</p>
-            <p className="mt-0.5 text-base font-extrabold tabular-nums text-emerald-400">
+            <p className="mt-0.5 text-base font-extrabold tabular-nums text-paid-fg">
               {completedCount}d
             </p>
           </div>
-          <div className="rounded-input bg-bg px-3 py-2 text-center">
+          <div className="rounded-input border border-border bg-error-bg/50 px-3 py-2 text-center">
             <p className="text-[11px] font-semibold text-muted">Absent</p>
-            <p className="mt-0.5 text-base font-extrabold tabular-nums text-rose-400">
+            <p className="mt-0.5 text-base font-extrabold tabular-nums text-error-fg">
               {absentCount}d
             </p>
           </div>
-          <div className="rounded-input bg-bg px-3 py-2 text-center">
+          <div className="rounded-input border border-border bg-violet-50 px-3 py-2 text-center">
             <p className="text-[11px] font-semibold text-muted">Worked</p>
-            <p className="mt-0.5 text-base font-extrabold tabular-nums text-ink">
+            <p className="mt-0.5 text-base font-extrabold tabular-nums text-violet-strong">
               {formatDuration(totalMinutes)}
             </p>
           </div>
@@ -551,10 +551,10 @@ export function AttendanceCalendar({
               <span
                 className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${
                   selectedDay.status === 'completed'
-                    ? 'bg-emerald-500/20 text-emerald-400'
+                    ? 'bg-paid-bg text-paid-fg'
                     : selectedDay.status === 'absent'
-                      ? 'bg-rose-500/20 text-rose-400'
-                      : 'bg-amber-500/20 text-amber-300'
+                      ? 'bg-error-bg text-error-fg'
+                      : 'bg-pending-bg text-pending-fg'
                 }`}
               >
                 {selectedDay.status === 'completed'
@@ -568,8 +568,8 @@ export function AttendanceCalendar({
             </div>
 
             {selectedDay.status === 'absent' ? (
-              <div className="mt-4 rounded-input bg-rose-500/10 px-4 py-4 text-center">
-                <p className="text-sm font-bold text-rose-400">
+              <div className="mt-4 rounded-input bg-error-bg px-4 py-4 text-center">
+                <p className="text-sm font-bold text-error-fg">
                   No clock-in recorded for this workday.
                 </p>
                 <p className="mt-1 text-xs text-muted">
@@ -582,7 +582,7 @@ export function AttendanceCalendar({
                 <div className="grid grid-cols-2 gap-3">
                   <div className="rounded-input border border-border bg-bg p-3.5">
                     <p className="text-xs font-semibold text-muted">Time In</p>
-                    <p className="mt-1 text-lg font-extrabold tabular-nums text-emerald-400">
+                    <p className="mt-1 text-lg font-extrabold tabular-nums text-paid-fg">
                       {selectedDay.timeIn
                         ? manilaTimeFormatter.format(
                             new Date(selectedDay.timeIn),
@@ -593,7 +593,7 @@ export function AttendanceCalendar({
 
                   <div className="rounded-input border border-border bg-bg p-3.5">
                     <p className="text-xs font-semibold text-muted">Time Out</p>
-                    <p className="mt-1 text-lg font-extrabold tabular-nums text-violet">
+                    <p className="mt-1 text-lg font-extrabold tabular-nums text-violet-strong">
                       {selectedDay.timeOut
                         ? manilaTimeFormatter.format(
                             new Date(selectedDay.timeOut),
@@ -604,10 +604,10 @@ export function AttendanceCalendar({
                 </div>
 
                 <div className="flex items-center justify-between rounded-input bg-navy px-4 py-3 text-white">
-                  <span className="text-xs font-semibold text-white/80">
+                  <span className="text-xs font-semibold text-sky-100">
                     Total hours worked
                   </span>
-                  <span className="text-sm font-extrabold tabular-nums text-violet">
+                  <span className="text-sm font-extrabold tabular-nums text-white">
                     {formatDuration(selectedDay.workedMinutes)}
                   </span>
                 </div>
@@ -617,7 +617,7 @@ export function AttendanceCalendar({
             <button
               type="button"
               onClick={() => setSelectedDay(null)}
-              className="mt-5 h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+              className="mt-5 h-[46px] w-full rounded-btn bg-royal px-4 text-sm font-extrabold text-white transition active:scale-[0.98]"
             >
               Close
             </button>

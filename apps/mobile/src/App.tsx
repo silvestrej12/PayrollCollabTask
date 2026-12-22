@@ -666,7 +666,7 @@ export function App() {
         {feedbackModal.kind === 'error' ? (
           <>
             <div
-              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-rose-500/20 text-rose-400"
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-error-bg text-error-fg"
               aria-hidden="true"
             >
               <svg
@@ -703,7 +703,7 @@ export function App() {
         ) : feedbackModal.kind === 'cooldown' ? (
           <>
             <div
-              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/20 text-amber-400"
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-pending-bg text-pending-fg"
               aria-hidden="true"
             >
               <svg
@@ -727,7 +727,10 @@ export function App() {
             </h2>
             <p className="mt-2 text-sm text-muted">
               You already scanned within the last{' '}
-              <strong>{feedbackModal.cooldownMinutes} minutes</strong>.
+              <strong className="text-ink">
+                {feedbackModal.cooldownMinutes} minutes
+              </strong>
+              .
               {typeof feedbackModal.retryAfterSeconds === 'number'
                 ? ` Please wait ${feedbackModal.retryAfterSeconds}s before scanning again.`
                 : ''}
@@ -735,7 +738,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setFeedbackModal(null)}
-              className="mt-5 h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+              className="mt-5 h-[46px] w-full rounded-btn bg-royal px-4 text-sm font-extrabold text-white transition active:scale-[0.98]"
             >
               OK
             </button>
@@ -743,7 +746,7 @@ export function App() {
         ) : feedbackModal.kind === 'web_signin' ? (
           <>
             <div
-              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400"
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-paid-bg text-paid-fg"
               aria-hidden="true"
             >
               <svg
@@ -767,15 +770,16 @@ export function App() {
             <p className="mt-1 text-sm text-muted">
               {empCode} &bull; {branchName}
             </p>
-            <p className="mt-3 rounded-input bg-bg px-4 py-3 text-xs leading-relaxed text-muted">
+            <p className="mt-3 rounded-input border border-border bg-bg px-4 py-3 text-xs leading-relaxed text-muted">
               Your browser will sign in automatically. Note: signing in does not
-              time you in — scan the rotating <strong>Attendance QR</strong> on
-              the Time page to Time In or Time Out.
+              time you in — scan the rotating{' '}
+              <strong className="text-ink">Attendance QR</strong> on the Time
+              page to Time In or Time Out.
             </p>
             <button
               type="button"
               onClick={() => setFeedbackModal(null)}
-              className="mt-5 h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+              className="mt-5 h-[46px] w-full rounded-btn bg-royal px-4 text-sm font-extrabold text-white transition active:scale-[0.98]"
             >
               Done
             </button>
@@ -783,7 +787,7 @@ export function App() {
         ) : feedbackModal.kind === 'registered' ? (
           <>
             <div
-              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-amber-500/20 text-amber-400"
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-pending-bg text-pending-fg"
               aria-hidden="true"
             >
               <svg
@@ -805,18 +809,19 @@ export function App() {
             >
               Registration Submitted
             </h2>
-            <p className="mt-1 text-sm font-bold text-violet">
+            <p className="mt-1 text-sm font-bold text-royal">
               {feedbackModal.employeeCode} &bull; {feedbackModal.email}
             </p>
-            <p className="mt-3 rounded-input bg-bg px-4 py-3 text-xs leading-relaxed text-muted">
-              Your account is <strong>pending Admin approval</strong>. Once an
-              administrator approves your registration on the web Admin Console,
-              you can sign in here.
+            <p className="mt-3 rounded-input border border-border bg-bg px-4 py-3 text-xs leading-relaxed text-muted">
+              Your account is{' '}
+              <strong className="text-ink">pending Admin approval</strong>. Once
+              an administrator approves your registration on the web Admin
+              Console, you can sign in here.
             </p>
             <button
               type="button"
               onClick={() => setFeedbackModal(null)}
-              className="mt-5 h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+              className="mt-5 h-[46px] w-full rounded-btn bg-royal px-4 text-sm font-extrabold text-white transition active:scale-[0.98]"
             >
               Back to Sign In
             </button>
@@ -826,10 +831,10 @@ export function App() {
             <div
               className={`mx-auto flex h-14 w-14 items-center justify-center rounded-full ${
                 feedbackModal.kind === 'time_in'
-                  ? 'bg-emerald-500/20 text-emerald-400'
+                  ? 'bg-paid-bg text-paid-fg'
                   : feedbackModal.isEarlyOut
-                    ? 'bg-amber-500/20 text-amber-400'
-                    : 'bg-violet/20 text-violet'
+                    ? 'bg-pending-bg text-pending-fg'
+                    : 'bg-violet-100 text-violet-strong'
               }`}
               aria-hidden="true"
             >
@@ -875,7 +880,7 @@ export function App() {
 
             {feedbackModal.kind === 'time_in' &&
               (feedbackModal.lateMinutes ?? 0) > 0 && (
-                <p className="mt-3 rounded-input bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300">
+                <p className="mt-3 rounded-input bg-pending-bg px-3.5 py-2 text-xs font-semibold text-pending-fg">
                   Recorded {feedbackModal.lateMinutes} min late
                 </p>
               )}
@@ -888,13 +893,13 @@ export function App() {
                       <span className="text-xs font-semibold text-white/80">
                         Worked duration
                       </span>
-                      <span className="text-sm font-extrabold tabular-nums text-violet">
+                      <span className="text-sm font-extrabold tabular-nums text-sky-200">
                         {formatWorkedDuration(feedbackModal.workedMinutes)}
                       </span>
                     </div>
                   )}
                 {feedbackModal.isEarlyOut && (
-                  <p className="rounded-input bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300">
+                  <p className="rounded-input bg-pending-bg px-3.5 py-2 text-xs font-semibold text-pending-fg">
                     Flagged as early out — pending supervisor review
                   </p>
                 )}
@@ -905,7 +910,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setFeedbackModal(null)}
-                className="h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98]"
+                className="h-[46px] w-full rounded-btn bg-royal px-4 text-sm font-extrabold text-white transition active:scale-[0.98]"
               >
                 Done
               </button>
@@ -926,267 +931,271 @@ export function App() {
     </div>
   ) : null;
 
-  // Mobile Account Sign-In Screen (fetches real per-account TOTP secret from Supabase)
+  // Mobile Account Sign-In Screen (Paylo PH v2.1 Ice-Blue Canvas + Deep Navy Header)
   if (!token || !profile) {
     return (
-      <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col justify-center bg-navy px-6 py-10 text-white">
-        <div className="flex items-center gap-3.5">
-          <div
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-violet text-xl font-extrabold text-violet-ink"
-            aria-hidden="true"
-          >
-            P
-          </div>
-          <div>
-            <h1 className="text-xl font-extrabold leading-tight text-white">
-              Paylo mobile companion
-            </h1>
-            <p className="text-sm text-white/75">
-              {isSupabaseConfigured ? 'Supabase connected' : 'Local API mode'}
-            </p>
-          </div>
-        </div>
-
-        <form
-          onSubmit={(e) =>
-            void (authScreenMode === 'login'
-              ? handleMobileSignIn(e)
-              : handleMobileRegister(e))
-          }
-          className="mt-8 space-y-4 rounded-card bg-surface p-6 text-ink shadow-paylo"
-        >
-          {/* Sign In / Register Switcher */}
-          <div className="grid grid-cols-2 rounded-input border border-border bg-bg p-1">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthScreenMode('login');
-                setLoginError(null);
-              }}
-              className={`h-9 rounded-[8px] text-sm font-bold transition ${
-                authScreenMode === 'login'
-                  ? 'bg-navy text-white'
-                  : 'text-muted hover:text-ink'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthScreenMode('register');
-                setEmail('');
-                setPassword('');
-                setLoginError(null);
-              }}
-              className={`h-9 rounded-[8px] text-sm font-bold transition ${
-                authScreenMode === 'register'
-                  ? 'bg-navy text-white'
-                  : 'text-muted hover:text-ink'
-              }`}
-            >
-              Register
-            </button>
-          </div>
-
-          <div>
-            <h2 className="text-xl font-extrabold text-ink">
-              {authScreenMode === 'login'
-                ? 'Sign in to pair your device'
-                : 'Register staff account'}
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              {authScreenMode === 'login'
-                ? "Sign in once to load your account's refreshing 6-digit OTP and scan Attendance QR codes."
-                : 'Submit your details for Admin approval. Once approved, sign in to use QR attendance.'}
-            </p>
-          </div>
-
-          {authScreenMode === 'register' && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="reg-first-name"
-                  className="block text-sm font-bold text-ink"
-                >
-                  First name
-                </label>
-                <input
-                  id="reg-first-name"
-                  type="text"
-                  required
-                  value={regFirstName}
-                  onChange={(e) => setRegFirstName(e.target.value)}
-                  placeholder="Juan"
-                  className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="reg-last-name"
-                  className="block text-sm font-bold text-ink"
-                >
-                  Last name
-                </label>
-                <input
-                  id="reg-last-name"
-                  type="text"
-                  required
-                  value={regLastName}
-                  onChange={(e) => setRegLastName(e.target.value)}
-                  placeholder="Dela Cruz"
-                  className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none"
-                />
-              </div>
+      <div className="mx-auto flex min-h-[100dvh] max-w-md flex-col bg-bg text-ink">
+        {/* Deep Navy Brand Top Banner */}
+        <header className="bg-navy px-6 pb-8 pt-[max(2.25rem,env(safe-area-inset-top))] text-white">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h1 className="text-2xl font-extrabold tracking-tight text-white">
+                Paylo PH
+              </h1>
+              <p className="mt-0.5 text-sm text-sky-200">
+                Philippine Payroll System &bull; Mobile Companion
+              </p>
             </div>
-          )}
-
-          <div>
-            <label
-              htmlFor="mobile-email"
-              className="block text-sm font-bold text-ink"
-            >
-              Staff email
-            </label>
-            <input
-              id="mobile-email"
-              type="email"
-              required
-              autoCapitalize="none"
-              autoCorrect="off"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder={
-                authScreenMode === 'login'
-                  ? 'owner@paylo.ph'
-                  : 'you@paylo.ph'
-              }
-              className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
-            />
+            <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-white">
+              {isSupabaseConfigured ? 'Live sync' : 'Local API'}
+            </span>
           </div>
+        </header>
 
-          <div>
-            <label
-              htmlFor="mobile-password"
-              className="block text-sm font-bold text-ink"
-            >
-              Password
-            </label>
-            <input
-              id="mobile-password"
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={
-                authScreenMode === 'login'
-                  ? 'Enter your account password'
-                  : 'Create password (min 6 chars)'
-              }
-              className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/30"
-            />
-          </div>
-
-          {authScreenMode === 'register' && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="reg-emp-code"
-                  className="block text-sm font-bold text-ink"
-                >
-                  Employee code (opt)
-                </label>
-                <input
-                  id="reg-emp-code"
-                  type="text"
-                  value={regEmployeeCode}
-                  onChange={(e) => setRegEmployeeCode(e.target.value)}
-                  placeholder="Auto (EMP-XXXX)"
-                  className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink focus:border-royal focus:bg-surface focus:outline-none"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="reg-contact"
-                  className="block text-sm font-bold text-ink"
-                >
-                  Phone (optional)
-                </label>
-                <input
-                  id="reg-contact"
-                  type="tel"
-                  value={regContactNumber}
-                  onChange={(e) => setRegContactNumber(e.target.value)}
-                  placeholder="0917..."
-                  className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink focus:border-royal focus:bg-surface focus:outline-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {loginError && (
-            <p
-              role="alert"
-              className="rounded-input bg-error-bg px-4 py-3 text-sm font-semibold text-error-fg"
-            >
-              {loginError}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={loginBusy || loadingProfile}
-            className="h-[50px] w-full rounded-btn bg-violet px-5 text-base font-extrabold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
+        <div className="-mt-4 flex-1 px-5 pb-10">
+          <form
+            onSubmit={(e) =>
+              void (authScreenMode === 'login'
+                ? handleMobileSignIn(e)
+                : handleMobileRegister(e))
+            }
+            className="space-y-4 rounded-card border border-border bg-surface p-6 text-ink shadow-paylo"
           >
-            {loginBusy || loadingProfile
-              ? authScreenMode === 'login'
-                ? 'Loading account...'
-                : 'Submitting registration...'
-              : authScreenMode === 'login'
-                ? 'Sign in to mobile app'
-                : 'Register account'}
-          </button>
-
-          {authScreenMode === 'login' && (
-            <p className="text-sm text-muted">
-              Test account: <strong>test@paylo.ph</strong> /{' '}
-              <strong>TestPaylo123!</strong> (or <strong>owner@paylo.ph</strong>{' '}
-              / <strong>PayloOwner123!</strong>)
-            </p>
-          )}
-
-          <div className="border-t border-border pt-3">
-            <div className="flex items-center justify-between gap-2 text-xs text-muted">
-              <span className="truncate font-mono">API: {apiBase}</span>
+            {/* Sign In / Register Switcher */}
+            <div className="grid grid-cols-2 rounded-input border border-border bg-bg p-1">
               <button
                 type="button"
-                onClick={() => setShowServerConfig((prev) => !prev)}
-                className="shrink-0 font-bold text-royal"
+                onClick={() => {
+                  setAuthScreenMode('login');
+                  setLoginError(null);
+                }}
+                className={`h-9 rounded-[8px] text-sm font-bold transition ${
+                  authScreenMode === 'login'
+                    ? 'bg-royal text-white shadow-sm'
+                    : 'text-muted hover:text-ink'
+                }`}
               >
-                {showServerConfig ? 'Hide' : 'Server URL'}
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthScreenMode('register');
+                  setEmail('');
+                  setPassword('');
+                  setLoginError(null);
+                }}
+                className={`h-9 rounded-[8px] text-sm font-bold transition ${
+                  authScreenMode === 'register'
+                    ? 'bg-royal text-white shadow-sm'
+                    : 'text-muted hover:text-ink'
+                }`}
+              >
+                Register
               </button>
             </div>
-            {showServerConfig && (
-              <div className="mt-2.5 flex gap-2">
-                <input
-                  type="url"
-                  value={apiBaseDraft}
-                  onChange={(e) => setApiBaseDraft(e.target.value)}
-                  placeholder="http://192.168.20.83:3001/api"
-                  className="h-[42px] min-w-0 flex-1 rounded-input border border-border bg-bg px-3 font-mono text-xs text-ink focus:border-royal focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveApiBase}
-                  className="h-[42px] shrink-0 rounded-btn bg-navy px-3.5 text-xs font-bold text-white"
-                >
-                  Save
-                </button>
+
+            <div>
+              <h2 className="text-xl font-extrabold text-ink">
+                {authScreenMode === 'login'
+                  ? 'Sign in to pair your device'
+                  : 'Register staff account'}
+              </h2>
+              <p className="mt-1 text-sm text-muted">
+                {authScreenMode === 'login'
+                  ? "Sign in once to load your account's refreshing 6-digit OTP and scan Attendance QR codes."
+                  : 'Submit your details for Admin approval. Once approved, sign in to use QR attendance.'}
+              </p>
+            </div>
+
+            {authScreenMode === 'register' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="reg-first-name"
+                    className="block text-sm font-bold text-ink"
+                  >
+                    First name
+                  </label>
+                  <input
+                    id="reg-first-name"
+                    type="text"
+                    required
+                    value={regFirstName}
+                    onChange={(e) => setRegFirstName(e.target.value)}
+                    placeholder="Juan"
+                    className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="reg-last-name"
+                    className="block text-sm font-bold text-ink"
+                  >
+                    Last name
+                  </label>
+                  <input
+                    id="reg-last-name"
+                    type="text"
+                    required
+                    value={regLastName}
+                    onChange={(e) => setRegLastName(e.target.value)}
+                    placeholder="Dela Cruz"
+                    className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none"
+                  />
+                </div>
               </div>
             )}
-          </div>
-        </form>
+
+            <div>
+              <label
+                htmlFor="mobile-email"
+                className="block text-sm font-bold text-ink"
+              >
+                Staff email
+              </label>
+              <input
+                id="mobile-email"
+                type="email"
+                required
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={
+                  authScreenMode === 'login'
+                    ? 'owner@paylo.ph'
+                    : 'you@paylo.ph'
+                }
+                className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/25"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="mobile-password"
+                className="block text-sm font-bold text-ink"
+              >
+                Password
+              </label>
+              <input
+                id="mobile-password"
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={
+                  authScreenMode === 'login'
+                    ? 'Enter your account password'
+                    : 'Create password (min 6 chars)'
+                }
+                className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/25"
+              />
+            </div>
+
+            {authScreenMode === 'register' && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="reg-emp-code"
+                    className="block text-sm font-bold text-ink"
+                  >
+                    Employee code (opt)
+                  </label>
+                  <input
+                    id="reg-emp-code"
+                    type="text"
+                    value={regEmployeeCode}
+                    onChange={(e) => setRegEmployeeCode(e.target.value)}
+                    placeholder="Auto (EMP-XXXX)"
+                    className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink focus:border-royal focus:bg-surface focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="reg-contact"
+                    className="block text-sm font-bold text-ink"
+                  >
+                    Phone (optional)
+                  </label>
+                  <input
+                    id="reg-contact"
+                    type="tel"
+                    value={regContactNumber}
+                    onChange={(e) => setRegContactNumber(e.target.value)}
+                    placeholder="0917..."
+                    className="mt-1 h-[46px] w-full rounded-input border border-border bg-bg px-3.5 text-sm text-ink focus:border-royal focus:bg-surface focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+
+            {loginError && (
+              <p
+                role="alert"
+                className="rounded-input bg-error-bg px-4 py-3 text-sm font-semibold text-error-fg"
+              >
+                {loginError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loginBusy || loadingProfile}
+              className="h-[50px] w-full rounded-btn bg-royal px-5 text-base font-extrabold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-60"
+            >
+              {loginBusy || loadingProfile
+                ? authScreenMode === 'login'
+                  ? 'Loading account...'
+                  : 'Submitting registration...'
+                : authScreenMode === 'login'
+                  ? 'Sign in to mobile app'
+                  : 'Register account'}
+            </button>
+
+            {authScreenMode === 'login' && (
+              <p className="text-xs text-muted">
+                Test account:{' '}
+                <strong className="text-ink">test@paylo.ph</strong> /{' '}
+                <strong className="text-ink">TestPaylo123!</strong> (or{' '}
+                <strong className="text-ink">owner@paylo.ph</strong> /{' '}
+                <strong className="text-ink">PayloOwner123!</strong>)
+              </p>
+            )}
+
+            <div className="border-t border-border pt-3">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                <span className="truncate font-mono">API: {apiBase}</span>
+                <button
+                  type="button"
+                  onClick={() => setShowServerConfig((prev) => !prev)}
+                  className="shrink-0 font-bold text-royal"
+                >
+                  {showServerConfig ? 'Hide' : 'Server URL'}
+                </button>
+              </div>
+              {showServerConfig && (
+                <div className="mt-2.5 flex gap-2">
+                  <input
+                    type="url"
+                    value={apiBaseDraft}
+                    onChange={(e) => setApiBaseDraft(e.target.value)}
+                    placeholder="http://192.168.20.83:3001/api"
+                    className="h-[42px] min-w-0 flex-1 rounded-input border border-border bg-bg px-3 font-mono text-xs text-ink focus:border-royal focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveApiBase}
+                    className="h-[42px] shrink-0 rounded-btn bg-navy px-3.5 text-xs font-bold text-white"
+                  >
+                    Save
+                  </button>
+                </div>
+              )}
+            </div>
+          </form>
+        </div>
         {feedbackModalElement}
       </div>
     );
@@ -1223,32 +1232,24 @@ export function App() {
 
   return (
     <div className="mx-auto flex h-[100dvh] max-w-md flex-col bg-bg text-ink">
-      {/* Header with Navy structure & safe-area-inset-top */}
-      <header className="border-b border-border bg-navy px-5 pb-3.5 pt-[max(1rem,env(safe-area-inset-top))]">
+      {/* Deep Navy Header (Paylo PH v2.1) with safe-area-inset-top */}
+      <header className="bg-navy px-5 pb-3.5 pt-[max(1rem,env(safe-area-inset-top))] shadow-sm">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] bg-violet text-base font-extrabold text-violet-ink"
-              aria-hidden="true"
-            >
-              P
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-white/80">
-                {empCode} &bull; {branchName}
-              </p>
-              <h1 className="text-base font-extrabold leading-tight text-white">
-                Paylo companion
-              </h1>
-            </div>
+          <div>
+            <h1 className="text-lg font-extrabold leading-tight tracking-tight text-white">
+              Paylo PH
+            </h1>
+            <p className="text-xs font-medium text-sky-200">
+              {empCode} &bull; {branchName}
+            </p>
           </div>
 
           <button
             type="button"
             onClick={handleMobileSignOut}
-            className="rounded-full bg-white/15 px-3.5 py-1.5 text-sm font-bold text-white transition active:scale-95"
+            className="rounded-btn bg-white px-3.5 py-1.5 text-xs font-bold text-navy shadow-sm transition active:scale-95"
           >
-            Switch
+            Log out
           </button>
         </div>
       </header>
@@ -1257,13 +1258,13 @@ export function App() {
       <main className="flex-1 overflow-y-auto px-5 py-5">
         {activeTab === 'authenticator' && (
           <div className="space-y-5">
-            {/* Hero Navy Card: Live Refreshing 6-Digit TOTP from Supabase account */}
-            <section className="rounded-card border border-border bg-navy p-[22px] text-white shadow-paylo">
-              <div className="flex items-center justify-between">
-                <p className="text-base font-semibold text-white/90">
+            {/* Hero Deep Navy Card: Live Refreshing 6-Digit TOTP */}
+            <section className="rounded-card bg-navy p-[22px] text-white shadow-paylo">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-sky-100">
                   Refreshing shift OTP ({empCode})
                 </p>
-                <span className="text-sm font-bold tabular-nums text-violet">
+                <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-bold tabular-nums text-sky-200">
                   {secondsLeft}s left
                 </span>
               </div>
@@ -1271,43 +1272,43 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void handleCopyPin()}
-                className="mt-4 flex w-full flex-col items-center rounded-[12px] bg-bg/70 py-5 transition active:scale-[0.98]"
+                className="mt-4 flex w-full flex-col items-center rounded-[12px] border border-white/15 bg-white/10 py-5 transition active:scale-[0.98]"
               >
                 <span className="text-[40px] font-extrabold leading-[48px] tabular-nums tracking-[0.22em] text-white">
                   {pinCode.slice(0, 3)} {pinCode.slice(3)}
                 </span>
-                <span className="mt-2 text-sm font-medium text-muted">
+                <span className="mt-2 text-xs font-semibold text-sky-200">
                   {copied ? 'Copied to clipboard' : 'Tap code to copy'}
                 </span>
               </button>
 
               <div className="mt-4 h-2 w-full overflow-hidden rounded-full bg-white/20">
                 <div
-                  className="h-full rounded-full bg-violet transition-all duration-500"
+                  className="h-full rounded-full bg-sky-300 transition-all duration-500"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>
 
-              <p className="mt-3 text-sm leading-6 text-white/80">
-                Matches your account&apos;s Supabase OTP secret. Enter{' '}
-                <strong>{empCode}</strong> and this 6-digit code on the website
-                to sign in. Use the Scan button for QR Time In / Time Out.
+              <p className="mt-3 text-xs leading-5 text-sky-100/85">
+                Enter <strong className="text-white">{empCode}</strong> and this
+                6-digit code on the website to sign in. Tap the center{' '}
+                <strong className="text-white">Scan</strong> button for QR Time
+                In / Time Out.
               </p>
             </section>
 
-            {/* Match Website QR or Reference Code (Upload QR Image or Paste Reference Code) */}
+            {/* Match Website QR or Reference Code */}
             <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
               <h2 className="text-lg font-bold text-ink">
                 Match website QR or reference code
               </h2>
               <p className="mt-1 text-sm leading-6 text-muted">
                 Upload a screenshot of the website QR code, or paste the
-                reference code displayed beneath it to approve sign-in via
-                Supabase.
+                reference code displayed beneath it to approve sign-in.
               </p>
 
               <div className="mt-4 space-y-3">
-                <label className="flex h-[48px] w-full cursor-pointer items-center justify-center rounded-btn border border-dashed border-royal bg-paid-bg/70 px-3 text-center text-sm font-bold text-royal transition active:scale-[0.98]">
+                <label className="flex h-[48px] w-full cursor-pointer items-center justify-center rounded-btn border border-dashed border-royal bg-violet-50 px-3 text-center text-sm font-bold text-violet-strong transition active:scale-[0.98]">
                   <span>Upload QR image</span>
                   <input
                     type="file"
@@ -1326,14 +1327,14 @@ export function App() {
                   value={challengeInput}
                   onChange={(e) => setChallengeInput(e.target.value)}
                   placeholder="Or paste Reference code from web QR"
-                  className="h-[48px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
+                  className="h-[48px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted/75 focus:border-royal focus:bg-surface focus:outline-none focus:ring-[3px] focus:ring-royal/25"
                 />
 
                 <button
                   type="button"
                   disabled={approving}
                   onClick={() => void handleApproveWebsiteQr()}
-                  className="h-[48px] w-full rounded-btn bg-violet px-4 text-base font-extrabold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
+                  className="h-[48px] w-full rounded-btn bg-royal px-4 text-base font-extrabold text-white shadow-sm transition active:scale-[0.98] disabled:opacity-60"
                 >
                   {approving
                     ? 'Matching with Supabase...'
@@ -1359,17 +1360,17 @@ export function App() {
 
         {activeTab === 'attendance' && (
           <div className="space-y-4">
-            <section className="rounded-card border border-border bg-navy px-5 py-4 text-white shadow-paylo">
+            <section className="rounded-card bg-navy px-5 py-4 text-white shadow-paylo">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold text-white/75">
+                  <p className="text-xs font-semibold text-sky-200">
                     Philippine Standard Time (Asia/Manila)
                   </p>
                   <p className="mt-0.5 text-2xl font-extrabold tabular-nums text-white">
                     {manilaTimeFormatter.format(now)}
                   </p>
                 </div>
-                <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-violet">
+                <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold text-white">
                   {empCode}
                 </span>
               </div>
@@ -1389,35 +1390,77 @@ export function App() {
 
         {activeTab === 'payslips' && (
           <div className="space-y-4">
-            <section className="rounded-card border border-border bg-navy p-[22px] text-white shadow-paylo">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-white/80">
-                  Latest net pay
-                </span>
-                <span className="rounded-full bg-paid-bg px-3 py-0.5 text-xs font-bold text-paid-fg">
-                  Paid
-                </span>
+            {/* Paylo PH v2.1 Equation-Style Payroll Summary Card */}
+            <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
+              <div className="p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wide text-muted">
+                      Dec 1 – 15, 2026 &middot; Semi-monthly
+                    </p>
+                    <h2 className="mt-0.5 text-lg font-extrabold text-ink">
+                      Latest payslip summary
+                    </h2>
+                  </div>
+                  <span className="rounded-full bg-paid-bg px-3 py-1 text-xs font-bold text-paid-fg">
+                    Paid
+                  </span>
+                </div>
+
+                {/* Equation Breakdown: Gross + Bonuses - Deductions */}
+                <div className="mt-4 grid grid-cols-3 gap-2 rounded-input border border-border bg-bg p-3 text-center">
+                  <div>
+                    <p className="text-[11px] font-semibold text-muted">
+                      Gross pay
+                    </p>
+                    <p className="mt-0.5 text-sm font-extrabold tabular-nums text-ink">
+                      ₱20,000.00
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold text-muted">
+                      + Bonuses
+                    </p>
+                    <p className="mt-0.5 text-sm font-extrabold tabular-nums text-[#1d66c2]">
+                      ₱1,200.00
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold text-muted">
+                      − Deductions
+                    </p>
+                    <p className="mt-0.5 text-sm font-extrabold tabular-nums text-error-fg">
+                      ₱2,750.00
+                    </p>
+                  </div>
+                </div>
               </div>
-              <p className="mt-2 text-[36px] font-extrabold leading-[44px] tabular-nums text-white">
-                ₱18,450.00
-              </p>
-              <p className="mt-1 text-sm text-white/75">
-                Dec 1 – 15, 2026 &middot; Semi-monthly
-              </p>
-              <button
-                type="button"
-                className="mt-4 h-[48px] w-full rounded-btn bg-violet px-4 text-base font-bold text-violet-ink transition active:scale-[0.98]"
-              >
-                Download payslip
-              </button>
+
+              {/* Signature #0e529d Net Pay Highlight Card */}
+              <div className="bg-violet-strong px-5 py-5 text-white">
+                <p className="text-xs font-semibold uppercase tracking-wide text-sky-200">
+                  Total net pay
+                </p>
+                <p className="mt-1 text-[34px] font-extrabold leading-[42px] tabular-nums text-white">
+                  ₱18,450.00
+                </p>
+                <button
+                  type="button"
+                  className="mt-4 h-[46px] w-full rounded-btn bg-white px-4 text-sm font-extrabold text-navy shadow-sm transition active:scale-[0.98]"
+                >
+                  Download payslip
+                </button>
+              </div>
             </section>
 
-            <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
-              <h2 className="text-lg font-bold text-ink">Personal payslips</h2>
+            <section className="rounded-card border border-border bg-surface p-5 shadow-paylo">
+              <h2 className="text-base font-bold text-ink">
+                Statutory deductions included
+              </h2>
               <p className="mt-1 text-sm leading-6 text-muted">
-                Semi-monthly payslips with exact centavo breakdowns (SSS,
-                PhilHealth, Pag-IBIG, and BIR withholding tax) appear here once
-                finalized by the Accountant.
+                Semi-monthly payslips include exact centavo computations for
+                SSS, PhilHealth, Pag-IBIG, and BIR withholding tax once approved
+                by Admin.
               </p>
             </section>
           </div>
@@ -1425,13 +1468,20 @@ export function App() {
         {activeTab === 'account' && (
           <div className="space-y-4">
             <section className="rounded-card border border-border bg-surface p-[22px] shadow-paylo">
-              <h2 className="text-lg font-bold text-ink">Paired account</h2>
-              <p className="mt-1 text-sm text-muted">
-                <strong>{profile.email}</strong> &bull; {profile.role}
-              </p>
-              <p className="mt-1 text-sm text-muted">
-                {empCode} &bull; {branchName}
-              </p>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold text-ink">Paired account</h2>
+                  <p className="mt-1 text-sm font-semibold text-ink">
+                    {profile.email}
+                  </p>
+                  <p className="mt-0.5 text-sm text-muted">
+                    {empCode} &bull; {branchName}
+                  </p>
+                </div>
+                <span className="rounded-full bg-violet-100 px-3 py-1 text-xs font-bold text-violet-strong">
+                  {profile.role}
+                </span>
+              </div>
 
               <div className="mt-4 border-t border-border pt-4">
                 <label
@@ -1447,7 +1497,7 @@ export function App() {
                     value={apiBaseDraft}
                     onChange={(e) => setApiBaseDraft(e.target.value)}
                     placeholder="http://192.168.20.83:3001/api"
-                    className="h-[42px] min-w-0 flex-1 rounded-input border border-border bg-bg px-3 font-mono text-xs text-ink focus:border-royal focus:outline-none"
+                    className="h-[42px] min-w-0 flex-1 rounded-input border border-border bg-bg px-3 font-mono text-xs text-ink focus:border-royal focus:bg-surface focus:outline-none"
                   />
                   <button
                     type="button"
@@ -1464,17 +1514,17 @@ export function App() {
                 onClick={handleMobileSignOut}
                 className="mt-5 h-[48px] w-full rounded-btn bg-error-bg px-4 text-sm font-bold text-error-fg transition active:scale-[0.98]"
               >
-                Switch / Sign out
+                Switch / Log out
               </button>
             </section>
           </div>
         )}
       </main>
 
-      {/* Bottom Tab Bar with Raised Center Circle QR Scan Button */}
+      {/* Bottom Tab Bar with Raised Center Circle Royal Blue QR Scan Button */}
       <nav
         aria-label="Mobile navigation"
-        className="relative grid grid-cols-5 items-center border-t border-border bg-surface pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5"
+        className="relative grid grid-cols-5 items-center border-t border-border bg-surface pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 shadow-[0_-2px_10px_rgba(13,53,107,0.05)]"
       >
         {(
           [
@@ -1487,16 +1537,17 @@ export function App() {
             <button
               key={tab}
               type="button"
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => setActiveTab(tab)}
-              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-semibold transition active:scale-95 ${
-                isActive ? 'text-violet' : 'text-muted'
+              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-bold transition active:scale-95 ${
+                isActive ? 'text-royal' : 'text-muted'
               }`}
             >
               <span>{label}</span>
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className="mt-1 h-1 w-5 rounded-full bg-violet"
+                  className="mt-1 h-1 w-5 rounded-full bg-royal"
                 />
               )}
             </button>
@@ -1512,7 +1563,7 @@ export function App() {
               setApprovalStatus(null);
               setQrScanPageOpen(true);
             }}
-            className="-mt-7 flex h-14 w-14 items-center justify-center rounded-full bg-violet text-violet-ink shadow-paylo ring-4 ring-bg transition active:scale-95"
+            className="-mt-7 flex h-14 w-14 items-center justify-center rounded-full bg-royal text-white shadow-lg ring-4 ring-bg transition active:scale-95"
           >
             <svg
               aria-hidden="true"
@@ -1534,7 +1585,7 @@ export function App() {
               <path d="M13.5 13.5h3.5v3.5h-3.5z" />
             </svg>
           </button>
-          <span className="mt-0.5 text-[11px] font-bold text-violet">Scan</span>
+          <span className="mt-0.5 text-[11px] font-bold text-royal">Scan</span>
         </div>
 
         {(
@@ -1548,16 +1599,17 @@ export function App() {
             <button
               key={tab}
               type="button"
+              aria-current={isActive ? 'page' : undefined}
               onClick={() => setActiveTab(tab)}
-              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-semibold transition active:scale-95 ${
-                isActive ? 'text-violet' : 'text-muted'
+              className={`flex min-h-[46px] flex-col items-center justify-center text-xs font-bold transition active:scale-95 ${
+                isActive ? 'text-royal' : 'text-muted'
               }`}
             >
               <span>{label}</span>
               {isActive && (
                 <span
                   aria-hidden="true"
-                  className="mt-1 h-1 w-5 rounded-full bg-violet"
+                  className="mt-1 h-1 w-5 rounded-full bg-royal"
                 />
               )}
             </button>

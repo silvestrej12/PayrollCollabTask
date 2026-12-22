@@ -325,7 +325,7 @@ export function QrScannerPanel({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6"
       >
-        <div className="relative h-64 w-64 rounded-3xl border-4 border-violet shadow-[0_0_0_9999px_rgba(0,0,0,0.58)]">
+        <div className="relative h-64 w-64 rounded-3xl border-4 border-royal shadow-[0_0_0_9999px_rgba(13,53,107,0.55)]">
           <span className="absolute -left-1 -top-1 h-7 w-7 rounded-tl-2xl border-l-4 border-t-4 border-white" />
           <span className="absolute -right-1 -top-1 h-7 w-7 rounded-tr-2xl border-r-4 border-t-4 border-white" />
           <span className="absolute -bottom-1 -left-1 h-7 w-7 rounded-bl-2xl border-b-4 border-l-4 border-white" />
@@ -403,7 +403,7 @@ export function QrScannerPanel({
               <button
                 type="button"
                 onClick={() => setShowManualEntry(false)}
-                className="text-xs font-bold text-violet"
+                className="text-xs font-bold text-sky-200"
               >
                 Hide
               </button>
@@ -417,14 +417,14 @@ export function QrScannerPanel({
               value={challengeInput}
               onChange={(e) => onChallengeInputChange(e.target.value)}
               placeholder="Paste reference code from website"
-              className="h-[46px] w-full rounded-input border border-border bg-bg px-4 text-base text-ink placeholder:text-muted/70 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
+              className="h-[46px] w-full rounded-input border border-border bg-surface px-4 text-base text-ink placeholder:text-muted/75 focus:border-royal focus:outline-none focus:ring-[3px] focus:ring-royal/40"
             />
 
             <button
               type="button"
               disabled={approving}
               onClick={onApproveManual}
-              className="h-[46px] w-full rounded-btn bg-violet px-4 text-sm font-extrabold text-violet-ink transition active:scale-[0.98] disabled:opacity-60"
+              className="h-[46px] w-full rounded-btn bg-royal px-4 text-sm font-extrabold text-white transition active:scale-[0.98] disabled:opacity-60"
             >
               {approving
                 ? 'Matching with Supabase...'
@@ -463,7 +463,7 @@ export function QrScannerPanel({
           <button
             type="button"
             onClick={() => setShowManualEntry((prev) => !prev)}
-            className="flex h-[50px] items-center justify-center gap-2 rounded-full bg-violet px-4 text-sm font-extrabold text-violet-ink shadow-paylo transition active:scale-95"
+            className="flex h-[50px] items-center justify-center gap-2 rounded-full bg-royal px-4 text-sm font-extrabold text-white shadow-paylo transition active:scale-95"
           >
             <svg
               aria-hidden="true"

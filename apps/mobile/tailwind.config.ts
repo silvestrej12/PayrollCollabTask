@@ -8,7 +8,7 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', 'Inter', 'system-ui', 'sans-serif'],
+        sans: ['system-ui', '-apple-system', '"Segoe UI"', 'Roboto', 'sans-serif'],
       },
       colors: {
         navy: 'var(--navy)',
@@ -37,6 +37,12 @@ const config: Config = {
         error: {
           bg: 'var(--error-bg)',
           fg: 'var(--error-fg)',
+        },
+        success: {
+          fg: 'var(--success-fg)',
+        },
+        warning: {
+          fg: 'var(--warning-fg)',
         },
       },
       borderRadius: {
