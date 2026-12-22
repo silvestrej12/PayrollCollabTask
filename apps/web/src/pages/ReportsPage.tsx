@@ -96,6 +96,10 @@ export function ReportsPage({
   }, []);
 
   useEffect(() => {
+    if (!updatingReport && !viewedReportId) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (updatingReport) setUpdatingReport(null);
@@ -103,7 +107,10 @@ export function ReportsPage({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [updatingReport, viewedReportId]);
 
   const viewedReport = useMemo(
@@ -505,39 +512,43 @@ export function ReportsPage({
           role="dialog"
           aria-modal="true"
           aria-labelledby="view-report-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setViewedReportId(null)}
+          className="!mt-0 fixed inset-0 z-50 flex items-center justify-center bg-[#0f2544]/60 p-4 backdrop-blur-sm sm:p-6"
         >
-          <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-card border border-border bg-surface p-6 shadow-2xl md:p-8">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
-              <div>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[92vh] w-[95vw] max-w-6xl flex-col overflow-hidden rounded-2xl border border-[#dce6f2] bg-white shadow-2xl"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#dce6f2] bg-white px-6 py-5 sm:px-8">
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
-                    className={`inline-flex rounded-full px-3 py-1 text-xs font-bold ${
+                    className={`inline-flex rounded-md px-2.5 py-1 text-xs font-semibold ${
                       viewedReport.isUpdatedForNcr
-                        ? 'bg-paid-bg text-paid-fg'
-                        : 'bg-error-bg text-error-fg'
+                        ? 'bg-[#dcfce7] text-[#15803d]'
+                        : 'bg-[#fee2e2] text-[#b91c1c]'
                     }`}
                   >
                     {viewedReport.isUpdatedForNcr
                       ? 'Updated for NCR'
                       : 'Needs NCR Update'}
                   </span>
-                  <span className="inline-flex rounded-full bg-bg px-3 py-1 text-xs font-semibold text-muted">
+                  <span className="inline-flex rounded-md bg-[#eff5fb] px-2.5 py-1 text-xs font-semibold text-[#5b708b]">
                     Published: {formatReadableDate(viewedReport.publishedDate)}
                   </span>
-                  <span className="inline-flex rounded-full bg-bg px-3 py-1 text-xs font-semibold text-muted">
+                  <span className="inline-flex rounded-md bg-[#eff5fb] px-2.5 py-1 text-xs font-semibold text-[#5b708b]">
                     Effective: {formatReadableDate(viewedReport.effectiveDate)}
                   </span>
                 </div>
                 <h2
                   id="view-report-title"
-                  className="mt-2.5 text-2xl font-extrabold text-ink"
+                  className="mt-2.5 text-2xl font-extrabold tracking-tight text-[#0f2544]"
                 >
                   {viewedReport.title}
                 </h2>
-                <p className="mt-1 text-sm text-muted">
+                <p className="mt-1 text-sm text-[#5b708b]">
                   Official Source:{' '}
-                  <strong className="text-ink">
+                  <strong className="text-[#0f2544]">
                     {viewedReport.sourceReference}
                   </strong>{' '}
                   &middot; {viewedReport.agency} &middot;{' '}
@@ -545,33 +556,34 @@ export function ReportsPage({
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => openUpdateModal(viewedReport)}
-                  className="h-10 rounded-btn border border-border bg-bg px-4 text-sm font-bold text-ink hover:border-royal hover:text-royal"
+                  className="h-10 rounded-lg border border-[#d5e1ee] bg-[#f7fafd] px-4 text-sm font-semibold text-[#0f2544] transition hover:border-[#1d70d6] hover:text-[#1d70d6]"
                 >
                   Update source
                 </button>
                 <button
                   type="button"
                   onClick={() => setViewedReportId(null)}
-                  className="h-10 rounded-btn bg-navy px-4 text-sm font-bold text-white hover:brightness-110"
+                  className="h-10 rounded-lg bg-[#0d356b] px-4 text-sm font-semibold text-white transition hover:bg-[#16478a]"
                 >
                   Close
                 </button>
               </div>
             </div>
 
+            <div className="flex-1 overflow-y-auto px-6 py-6 sm:px-8">
             {/* Easy-to-Understand Summarization */}
-            <section className="mt-6 rounded-card border border-royal/30 bg-paid-bg/50 p-5">
-              <p className="text-xs font-extrabold uppercase tracking-wide text-royal">
+            <section className="rounded-2xl border border-[#b9d2ec] bg-[#eef5fc] p-5 sm:p-6">
+              <p className="text-xs font-bold uppercase tracking-wide text-[#1d70d6]">
                 Quick Summary &bull; Easy to Understand
               </p>
-              <h3 className="mt-1 text-lg font-extrabold text-ink">
+              <h3 className="mt-1 text-lg font-extrabold text-[#0f2544]">
                 {viewedReport.easySummary.headline}
               </h3>
-              <p className="mt-2 text-base text-ink/90">
+              <p className="mt-2 text-sm leading-relaxed text-[#0f2544]/90 sm:text-base">
                 {viewedReport.easySummary.plainExplanation}
               </p>
 
@@ -674,7 +686,7 @@ export function ReportsPage({
             </section>
 
             {/* Source Verification Footer */}
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[#dce6f2] pt-4 text-xs text-[#5b708b]">
               <span>
                 Last verified by <strong>{viewedReport.lastVerifiedBy}</strong>{' '}
                 on {formatReadableDate(viewedReport.lastVerifiedAt)} &middot;{' '}
@@ -683,16 +695,17 @@ export function ReportsPage({
                   href={viewedReport.sourceUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="font-bold text-royal underline"
+                  className="font-bold text-[#1d70d6] underline"
                 >
                   {viewedReport.sourceUrl}
                 </a>
               </span>
               {pendingByReportId.get(viewedReport.id) && (
-                <span className="rounded-full bg-pending-bg px-3 py-1 font-bold text-pending-fg">
+                <span className="rounded-md bg-[#fef3c7] px-3 py-1 font-semibold text-[#92400e]">
                   Source update awaiting Admin approval
                 </span>
               )}
+            </div>
             </div>
           </div>
         </div>
@@ -704,23 +717,36 @@ export function ReportsPage({
           role="dialog"
           aria-modal="true"
           aria-labelledby="update-source-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+          onClick={() => setUpdatingReport(null)}
+          className="!mt-0 fixed inset-0 z-50 flex items-center justify-center bg-[#0f2544]/60 p-4 backdrop-blur-sm sm:p-6"
         >
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-card border border-border bg-surface p-6 shadow-2xl">
-            <div className="border-b border-border pb-4">
-              <p className="text-xs font-extrabold uppercase tracking-wide text-royal">
-                Statutory Source Update &bull; Admin Approval Required
-              </p>
-              <h2
-                id="update-source-title"
-                className="mt-1 text-xl font-extrabold text-ink"
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[92vh] w-[95vw] max-w-3xl overflow-y-auto rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-2xl sm:p-8"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#dce6f2] pb-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-[#1d70d6]">
+                  Statutory Source Update &bull; Admin Approval Required
+                </p>
+                <h2
+                  id="update-source-title"
+                  className="mt-1 text-xl font-extrabold text-[#0f2544]"
+                >
+                  Update Source: {updatingReport.title}
+                </h2>
+                <p className="mt-1 text-sm text-[#5b708b]">
+                  Changes do not go live immediately. Your update will be sent
+                  to the Admin Console for review and official approval.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpdatingReport(null)}
+                className="h-9 shrink-0 rounded-lg border border-[#d5e1ee] bg-[#f7fafd] px-3.5 text-sm font-semibold text-[#5b708b] hover:text-[#0f2544]"
               >
-                Update Source: {updatingReport.title}
-              </h2>
-              <p className="mt-1 text-sm text-muted">
-                Changes do not go live immediately. Your update will be sent to
-                the Admin Console for review and official approval.
-              </p>
+                Close
+              </button>
             </div>
 
             <form onSubmit={handleSubmitSourceUpdate} className="mt-5 space-y-4">
