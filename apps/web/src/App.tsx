@@ -252,6 +252,9 @@ export function App() {
   const [activeNav, setActiveNav] = useState<NavSection>(() =>
     getNavSectionFromLocation(),
   );
+  const [adminInitialTab, setAdminInitialTab] = useState<
+    'staff' | 'records' | 'accounts' | 'settings' | 'tools'
+  >('staff');
   const [searchQuery, setSearchQuery] = useState('');
   const [payrollSubmitted, setPayrollSubmitted] = useState(false);
   const [logs, setLogs] = useState<AttendanceLogItem[]>([]);
@@ -505,6 +508,7 @@ export function App() {
               <AdminPage
                 accessToken={session.accessToken}
                 currentEmployeeCode={session.employeeCode}
+                initialTab={adminInitialTab}
                 onAdminAuthenticated={handleAdminAuthenticated}
               />
             </Suspense>
@@ -535,7 +539,14 @@ export function App() {
             </Suspense>
           ) : activeNav === 'reports' ? (
             <Suspense fallback={<PageLoadingFallback />}>
-              <ReportsPage activeRole={activeRole} />
+              <ReportsPage
+                activeRole={activeRole}
+                currentEmployeeCode={session.employeeCode}
+                onOpenAdminApprovals={() => {
+                  setAdminInitialTab('accounts');
+                  navigateTo('admin');
+                }}
+              />
             </Suspense>
           ) : activeNav === 'settings' ? (
             <Suspense fallback={<PageLoadingFallback />}>

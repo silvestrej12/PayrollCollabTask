@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SignedInSession } from '../components/ClockInOutCard';
+import {
+  OFFICIAL_SOURCES_EVENT,
+  SourceUpdateRequest,
+  formatReadableDate,
+  loadSourceUpdateRequests,
+  reviewSourceUpdateRequest,
+} from '../lib/officialReportSources';
 import { StaffRole } from '../types/auth';
 
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
 
-type AdminTab = 'staff' | 'records' | 'accounts' | 'settings' | 'tools';
+export type AdminTab = 'staff' | 'records' | 'accounts' | 'settings' | 'tools';
 
 interface AdminPageProps {
   accessToken: string | null;
   currentEmployeeCode: string;
+  initialTab?: AdminTab;
   onAdminAuthenticated: (session: SignedInSession) => void;
 }
 
@@ -222,6 +230,7 @@ function SpinnerIcon({ className = 'h-4 w-4' }: { className?: string }) {
 export function AdminPage({
   accessToken,
   currentEmployeeCode,
+  initialTab = 'staff',
   onAdminAuthenticated,
 }: AdminPageProps) {
   const [adminToken, setAdminToken] = useState<string | null>(accessToken);
@@ -229,7 +238,26 @@ export function AdminPage({
   const [adminPinInput, setAdminPinInput] = useState('');
   const [connectingAdmin, setConnectingAdmin] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('staff');
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
+  const [sourceUpdateRequests, setSourceUpdateRequests] = useState<
+    SourceUpdateRequest[]
+  >(() => loadSourceUpdateRequests());
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    const syncRequests = () => {
+      setSourceUpdateRequests(loadSourceUpdateRequests());
+    };
+    window.addEventListener(OFFICIAL_SOURCES_EVENT, syncRequests);
+    window.addEventListener('storage', syncRequests);
+    return () => {
+      window.removeEventListener(OFFICIAL_SOURCES_EVENT, syncRequests);
+      window.removeEventListener('storage', syncRequests);
+    };
+  }, []);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [banner, setBanner] = useState<{
     kind: 'ok' | 'error';
@@ -705,6 +733,38 @@ export function AdminPage({
     () => accounts.filter((a) => a.registrationStatus === 'PENDING'),
     [accounts],
   );
+
+  const pendingSourceUpdates = useMemo(
+    () => sourceUpdateRequests.filter((r) => r.status === 'PENDING'),
+    [sourceUpdateRequests],
+  );
+
+  const reviewedSourceUpdates = useMemo(
+    () => sourceUpdateRequests.filter((r) => r.status !== 'PENDING'),
+    [sourceUpdateRequests],
+  );
+
+  const totalPendingApprovals =
+    pendingAccounts.length + pendingSourceUpdates.length;
+
+  const handleReviewSourceUpdate = (
+    req: SourceUpdateRequest,
+    decision: 'APPROVED' | 'REJECTED',
+  ) => {
+    const { requests } = reviewSourceUpdateRequest(
+      req.id,
+      decision,
+      currentEmployeeCode,
+    );
+    setSourceUpdateRequests(requests);
+    setBanner({
+      kind: 'ok',
+      text:
+        decision === 'APPROVED'
+          ? `Approved & published updated source for "${req.reportTitle}" (${req.proposedSourceReference}, Published ${formatReadableDate(req.proposedPublishedDate)}). Reports page is now updated.`
+          : `Rejected source update request for "${req.reportTitle}". Existing official source remains active.`,
+    });
+  };
 
   const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1237,8 +1297,8 @@ export function AdminPage({
               [
                 'accounts',
                 `Approvals & Accounts${
-                  pendingAccounts.length > 0
-                    ? ` (${pendingAccounts.length})`
+                  totalPendingApprovals > 0
+                    ? ` (${totalPendingApprovals})`
                     : ''
                 }`,
               ],
@@ -1467,6 +1527,72 @@ export function AdminPage({
               </table>
             </div>
           </section>
+
+          {/* Pending Official Report Source Updates Banner */}
+          {pendingSourceUpdates.length > 0 && (
+            <section className="rounded-card border-2 border-royal/40 bg-paid-bg/50 p-5 shadow-paylo">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-wide text-royal">
+                    Action Required &bull; Official NCR Report Source Updates
+                  </p>
+                  <h3 className="mt-0.5 text-lg font-extrabold text-ink">
+                    {pendingSourceUpdates.length} Pending Official Source
+                    Update(s)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('accounts')}
+                  className="h-9 rounded-btn bg-navy px-4 text-xs font-bold text-white"
+                >
+                  Review in Approvals
+                </button>
+              </div>
+
+              <div className="mt-3 divide-y divide-border rounded-input border border-border bg-surface">
+                {pendingSourceUpdates.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                  >
+                    <div>
+                      <p className="text-sm font-bold text-ink">
+                        {req.reportTitle}
+                      </p>
+                      <p className="text-xs text-muted">
+                        Proposed: <strong>{req.proposedSourceReference}</strong>{' '}
+                        &middot; Published{' '}
+                        {formatReadableDate(req.proposedPublishedDate)} &middot;
+                        Submitted by {req.requestedByCode} ({req.requestedByRole}
+                        )
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleReviewSourceUpdate(req, 'APPROVED')
+                        }
+                        className="rounded-btn bg-violet px-4 py-1.5 text-xs font-extrabold text-violet-ink hover:brightness-95"
+                      >
+                        Approve &amp; Publish
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleReviewSourceUpdate(req, 'REJECTED')
+                        }
+                        className="rounded-btn bg-error-bg px-4 py-1.5 text-xs font-bold text-error-fg hover:brightness-95"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* Pending Mobile Registration Approvals (placed below Active Staff to avoid above-the-fold CLS) */}
           {pendingAccounts.length > 0 && (
@@ -1738,6 +1864,164 @@ export function AdminPage({
       {/* TAB 3: Accounts & Mobile Registrations */}
       {activeTab === 'accounts' && (
         <div className="space-y-6">
+          {/* Official Report & NCR Source Update Approvals */}
+          <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5">
+              <div>
+                <h3 className="text-lg font-bold text-ink">
+                  Official Report &amp; NCR Source Update Approvals (
+                  {pendingSourceUpdates.length} pending)
+                </h3>
+                <p className="text-sm text-muted">
+                  Review and approve updates to official NCR minimum wage orders
+                  and statutory fee sources submitted from the Reports page.
+                </p>
+              </div>
+              <span className="rounded-full bg-paid-bg px-3.5 py-1 text-xs font-bold text-paid-fg">
+                NCR Compliance Control
+              </span>
+            </div>
+
+            {pendingSourceUpdates.length === 0 ? (
+              <p className="px-5 py-6 text-center text-sm text-muted">
+                No pending official report source update requests right now.
+              </p>
+            ) : (
+              <div className="divide-y divide-border">
+                {pendingSourceUpdates.map((req) => (
+                  <div
+                    key={req.id}
+                    className="flex flex-col gap-4 p-5 lg:flex-row lg:items-start lg:justify-between"
+                  >
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-pending-bg px-2.5 py-0.5 text-xs font-bold text-pending-fg">
+                          Pending Admin Approval
+                        </span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                            req.proposedIsUpdatedForNcr
+                              ? 'bg-paid-bg text-paid-fg'
+                              : 'bg-error-bg text-error-fg'
+                          }`}
+                        >
+                          {req.proposedIsUpdatedForNcr
+                            ? 'Marked Updated for NCR'
+                            : 'Needs NCR Update'}
+                        </span>
+                        <span className="text-xs text-muted">
+                          Submitted by <strong>{req.requestedByCode}</strong> (
+                          {req.requestedByRole}) on{' '}
+                          {formatDateOnly(req.requestedAt)}
+                        </span>
+                      </div>
+
+                      <h4 className="text-base font-extrabold text-ink">
+                        {req.reportTitle}
+                      </h4>
+
+                      <div className="grid gap-3 rounded-input border border-border bg-bg p-3.5 text-xs sm:grid-cols-2">
+                        <div>
+                          <p className="font-bold uppercase tracking-wide text-muted">
+                            Current Official Source
+                          </p>
+                          <p className="mt-1 font-semibold text-ink">
+                            {req.currentSourceReference}
+                          </p>
+                          <p className="text-muted">
+                            Published:{' '}
+                            {formatReadableDate(req.currentPublishedDate)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="font-bold uppercase tracking-wide text-royal">
+                            Proposed Update
+                          </p>
+                          <p className="mt-1 font-bold text-ink">
+                            {req.proposedSourceReference}
+                          </p>
+                          <p className="text-ink">
+                            Published:{' '}
+                            <strong>
+                              {formatReadableDate(req.proposedPublishedDate)}
+                            </strong>{' '}
+                            &middot; Effective:{' '}
+                            {formatReadableDate(req.proposedEffectiveDate)}
+                          </p>
+                        </div>
+                      </div>
+
+                      {req.proposedSummaryNote && (
+                        <p className="text-sm text-ink">
+                          <strong className="text-muted">New Summary:</strong>{' '}
+                          {req.proposedSummaryNote}
+                        </p>
+                      )}
+                      <p className="text-sm text-muted">
+                        <strong className="text-ink">Reason:</strong>{' '}
+                        {req.reason}
+                      </p>
+                    </div>
+
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleReviewSourceUpdate(req, 'APPROVED')
+                        }
+                        className="h-10 rounded-btn bg-violet px-4 text-xs font-extrabold text-violet-ink hover:brightness-95"
+                      >
+                        Approve &amp; Publish
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleReviewSourceUpdate(req, 'REJECTED')
+                        }
+                        className="h-10 rounded-btn bg-error-bg px-4 text-xs font-bold text-error-fg hover:brightness-95"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {reviewedSourceUpdates.length > 0 && (
+              <div className="border-t border-border bg-bg/50 px-5 py-4">
+                <p className="text-xs font-bold uppercase tracking-wide text-muted">
+                  Recent Source Approval Decisions
+                </p>
+                <ul className="mt-2 space-y-1.5 text-xs text-muted">
+                  {reviewedSourceUpdates.slice(0, 5).map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-2"
+                    >
+                      <span>
+                        <strong className="text-ink">{item.reportTitle}</strong>{' '}
+                        ({item.proposedSourceReference} &middot; Published{' '}
+                        {formatReadableDate(item.proposedPublishedDate)})
+                      </span>
+                      <span
+                        className={`font-bold ${
+                          item.status === 'APPROVED'
+                            ? 'text-success-fg'
+                            : 'text-error-fg'
+                        }`}
+                      >
+                        {item.status} by {item.reviewedByCode ?? 'Admin'} (
+                        {item.reviewedAt ? formatDateOnly(item.reviewedAt) : '—'}
+                        )
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </section>
+
           {/* Pending Mobile Registrations */}
           <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border p-5">
