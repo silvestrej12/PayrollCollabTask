@@ -892,30 +892,56 @@ export class AttendanceService {
       getWorkDateKey(new Date(), policy.timezone),
     );
 
-    const [todayRecord, latestEvent, recentEvents, records] = await Promise.all([
-      this.prisma.attendanceRecord.findUnique({
-        where: {
-          employeeId_workDate: {
-            employeeId: employee.id,
-            workDate: todayWorkDate,
+    const [todayRecord, latestEvent, recentEvents, records, corrections, scanLogs] =
+      await Promise.all([
+        this.prisma.attendanceRecord.findUnique({
+          where: {
+            employeeId_workDate: {
+              employeeId: employee.id,
+              workDate: todayWorkDate,
+            },
           },
-        },
-      }),
-      this.prisma.attendanceEvent.findFirst({
-        where: { employeeId: employee.id },
-        orderBy: { occurredAt: 'desc' },
-      }),
-      this.prisma.attendanceEvent.findMany({
-        where: { employeeId: employee.id },
-        orderBy: { occurredAt: 'desc' },
-        take: 120,
-      }),
-      this.prisma.attendanceRecord.findMany({
-        where: { employeeId: employee.id },
-        orderBy: { workDate: 'desc' },
-        take: 62,
-      }),
-    ]);
+        }),
+        this.prisma.attendanceEvent.findFirst({
+          where: { employeeId: employee.id },
+          orderBy: { occurredAt: 'desc' },
+        }),
+        this.prisma.attendanceEvent.findMany({
+          where: { employeeId: employee.id },
+          orderBy: { occurredAt: 'desc' },
+          take: 120,
+        }),
+        this.prisma.attendanceRecord.findMany({
+          where: { employeeId: employee.id },
+          orderBy: { workDate: 'desc' },
+          take: 62,
+        }),
+        this.prisma.attendanceAdjustment.findMany({
+          where: { employeeId: employee.id },
+          orderBy: { createdAt: 'desc' },
+          take: 100,
+          include: {
+            approvals: {
+              orderBy: { decidedAt: 'desc' },
+              include: {
+                approver: {
+                  select: {
+                    email: true,
+                    employee: {
+                      select: { firstName: true, lastName: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }),
+        this.prisma.attendanceScanLog.findMany({
+          where: { employeeId: employee.id },
+          orderBy: { occurredAt: 'desc' },
+          take: 100,
+        }),
+      ]);
 
     const isTimedIn = Boolean(todayRecord?.timeIn && !todayRecord?.timeOut);
 
@@ -926,6 +952,8 @@ export class AttendanceService {
       latestEvent,
       recentEvents,
       records,
+      corrections,
+      scanLogs,
     };
   }
 

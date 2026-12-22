@@ -12,7 +12,10 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { ALL_STAFF_ROLES, Role } from '../common/enums/role.enum';
 import { AuthenticatedUser, RolesGuard } from '../common/guards/roles.guard';
-import { UpdateAttendanceSettingsDto } from './dto/settings.dto';
+import {
+  UpdateAttendanceSettingsDto,
+  UpdatePayrollSettingsDto,
+} from './dto/settings.dto';
 import { SettingsService } from './settings.service';
 
 interface AuthenticatedRequest extends Request {
@@ -40,5 +43,23 @@ export class SettingsController {
       throw new UnauthorizedException('Authentication required.');
     }
     return this.settingsService.updateAttendancePolicy(req.user.id, dto);
+  }
+
+  @Get('payroll')
+  @Roles(...ALL_STAFF_ROLES)
+  getPayrollSettings() {
+    return this.settingsService.getPayrollSettings();
+  }
+
+  @Patch('payroll')
+  @Roles(Role.OWNER, Role.ACCOUNTANT, Role.PAYROLL_OFFICER)
+  updatePayrollSettings(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdatePayrollSettingsDto,
+  ) {
+    if (!req.user) {
+      throw new UnauthorizedException('Authentication required.');
+    }
+    return this.settingsService.updatePayrollSettings(req.user.id, dto);
   }
 }

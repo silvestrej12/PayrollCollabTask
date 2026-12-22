@@ -155,7 +155,7 @@ describe('PayrollRunsService (RBAC, Region VII Wage Warnings, Maker-Checker & AC
     );
   });
 
-  it('enforces Maker-Checker on approve (blocks non-Accountant and blocks approver === preparer)', async () => {
+  it('blocks non-Admin/Employee on approve and enforces Maker-Checker for Accountant', async () => {
     const prisma = {
       payrollPeriod: {
         findUnique: vi.fn().mockResolvedValue({
@@ -177,10 +177,10 @@ describe('PayrollRunsService (RBAC, Region VII Wage Warnings, Maker-Checker & AC
 
     await expect(
       service.approveRun(
-        { id: 'owner-1', email: 'owner@paylo.ph', role: Role.OWNER },
+        { id: 'emp-1', email: 'emp@paylo.ph', role: Role.EMPLOYEE },
         'run-1',
       ),
-    ).rejects.toThrow(/Only an Accountant/);
+    ).rejects.toThrow(/Only an Admin/);
 
     await expect(
       service.approveRun(

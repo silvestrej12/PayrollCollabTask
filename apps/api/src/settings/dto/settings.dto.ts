@@ -83,3 +83,61 @@ export class UpdateAttendanceSettingsDto {
   @Max(5000)
   geofenceRadiusMeters?: number;
 }
+
+export class UpdatePayrollSettingsDto {
+  @IsOptional()
+  @IsString()
+  companyName?: string;
+
+  @IsOptional()
+  @IsString()
+  timezone?: string;
+
+  @IsOptional()
+  @IsIn(['SEMI_MONTHLY', 'MONTHLY', 'WEEKLY'])
+  payrollFrequency?: 'SEMI_MONTHLY' | 'MONTHLY' | 'WEEKLY';
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  firstCutoffStartDay?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  firstCutoffEndDay?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  firstPayday?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  secondCutoffStartDay?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  secondCutoffEndDay?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(31)
+  secondPayday?: number;
+
+  @IsOptional()
+  @IsIn(['SPLIT_50_50', 'END_OF_MONTH_FULL'])
+  contributionSplitPolicy?: 'SPLIT_50_50' | 'END_OF_MONTH_FULL';
+
+  @IsOptional()
+  @IsBoolean()
+  isRetailServiceUnder10?: boolean;
+}

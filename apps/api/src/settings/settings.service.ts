@@ -7,7 +7,38 @@ import {
   MissingTimeoutClosePolicy,
 } from '../attendance/attendance-config';
 import { PrismaService } from '../prisma/prisma.service';
-import { UpdateAttendanceSettingsDto } from './dto/settings.dto';
+import {
+  UpdateAttendanceSettingsDto,
+  UpdatePayrollSettingsDto,
+} from './dto/settings.dto';
+
+export interface PayrollSettingsConfig {
+  companyName: string;
+  timezone: string;
+  payrollFrequency: 'SEMI_MONTHLY' | 'MONTHLY' | 'WEEKLY';
+  firstCutoffStartDay: number;
+  firstCutoffEndDay: number;
+  firstPayday: number;
+  secondCutoffStartDay: number;
+  secondCutoffEndDay: number;
+  secondPayday: number;
+  contributionSplitPolicy: 'SPLIT_50_50' | 'END_OF_MONTH_FULL';
+  isRetailServiceUnder10: boolean;
+}
+
+const DEFAULT_PAYROLL_SETTINGS: PayrollSettingsConfig = {
+  companyName: 'Paylo Demo Small Business',
+  timezone: 'Asia/Manila',
+  payrollFrequency: 'SEMI_MONTHLY',
+  firstCutoffStartDay: 26,
+  firstCutoffEndDay: 10,
+  firstPayday: 15,
+  secondCutoffStartDay: 11,
+  secondCutoffEndDay: 25,
+  secondPayday: 30,
+  contributionSplitPolicy: 'SPLIT_50_50',
+  isRetailServiceUnder10: false,
+};
 
 @Injectable()
 export class SettingsService implements OnModuleInit {
@@ -113,6 +144,77 @@ export class SettingsService implements OnModuleInit {
       action: 'ATTENDANCE_SETTINGS_UPDATED',
       entityType: 'ClientSetting',
       entityId: existing?.id ?? 'default',
+      oldValue: before as unknown as Prisma.InputJsonValue,
+      newValue: after as unknown as Prisma.InputJsonValue,
+    });
+
+    return after;
+  }
+
+  async getPayrollSettings(): Promise<PayrollSettingsConfig> {
+    const setting = await this.prisma.clientSetting.findFirst();
+    if (!setting) {
+      return { ...DEFAULT_PAYROLL_SETTINGS };
+    }
+
+    return {
+      companyName: setting.companyName || DEFAULT_PAYROLL_SETTINGS.companyName,
+      timezone: setting.timezone || DEFAULT_PAYROLL_SETTINGS.timezone,
+      payrollFrequency:
+        setting.payrollFrequency ?? DEFAULT_PAYROLL_SETTINGS.payrollFrequency,
+      firstCutoffStartDay:
+        setting.firstCutoffStartDay ??
+        DEFAULT_PAYROLL_SETTINGS.firstCutoffStartDay,
+      firstCutoffEndDay:
+        setting.firstCutoffEndDay ?? DEFAULT_PAYROLL_SETTINGS.firstCutoffEndDay,
+      firstPayday: setting.firstPayday ?? DEFAULT_PAYROLL_SETTINGS.firstPayday,
+      secondCutoffStartDay:
+        setting.secondCutoffStartDay ??
+        DEFAULT_PAYROLL_SETTINGS.secondCutoffStartDay,
+      secondCutoffEndDay:
+        setting.secondCutoffEndDay ??
+        DEFAULT_PAYROLL_SETTINGS.secondCutoffEndDay,
+      secondPayday:
+        setting.secondPayday ?? DEFAULT_PAYROLL_SETTINGS.secondPayday,
+      contributionSplitPolicy:
+        setting.contributionSplitPolicy ??
+        DEFAULT_PAYROLL_SETTINGS.contributionSplitPolicy,
+      isRetailServiceUnder10:
+        setting.isRetailServiceUnder10 ??
+        DEFAULT_PAYROLL_SETTINGS.isRetailServiceUnder10,
+    };
+  }
+
+  async updatePayrollSettings(
+    userId: string,
+    dto: UpdatePayrollSettingsDto,
+  ): Promise<PayrollSettingsConfig> {
+    const existing = await this.prisma.clientSetting.findFirst();
+    const before = await this.getPayrollSettings();
+
+    const saved = existing
+      ? await this.prisma.clientSetting.update({
+          where: { id: existing.id },
+          data: dto,
+        })
+      : await this.prisma.clientSetting.create({
+          data: {
+            companyName: dto.companyName ?? DEFAULT_PAYROLL_SETTINGS.companyName,
+            ...dto,
+          },
+        });
+
+    if (dto.timezone) {
+      this.policyCache = null;
+    }
+
+    const after = await this.getPayrollSettings();
+
+    await this.auditService.log({
+      userId,
+      action: 'PAYROLL_SETTINGS_UPDATED',
+      entityType: 'ClientSetting',
+      entityId: saved.id,
       oldValue: before as unknown as Prisma.InputJsonValue,
       newValue: after as unknown as Prisma.InputJsonValue,
     });

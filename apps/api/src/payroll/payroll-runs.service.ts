@@ -338,16 +338,16 @@ export class PayrollRunsService {
   /**
    * POST /api/payroll-runs/:runId/approve
    * Enforces:
-   * - role === ACCOUNTANT
-   * - approver_id !== prepared_by_user_id (Maker-Checker separation)
+   * - Admin (OWNER) or Accountant role (2-role small business mode allows Admin directly)
+   * - Maker-Checker separation when approved by an ACCOUNTANT
    * - Locks run + lines inside an ACID transaction
    * - Posts balanced double-entry Journal Entries (rolls back if debits !== credits)
    * - Generates immutable Payslip records
    */
   async approveRun(actor: AuthenticatedUser, runId: string) {
-    if (actor.role !== Role.ACCOUNTANT) {
+    if (actor.role !== Role.OWNER && actor.role !== Role.ACCOUNTANT) {
       throw new ForbiddenException(
-        'Only an Accountant may approve and lock a payroll run.',
+        'Only an Admin may approve and lock a payroll run.',
       );
     }
 
@@ -378,13 +378,23 @@ export class PayrollRunsService {
       throw new NotFoundException('Payroll run not found.');
     }
 
-    if (period.status !== PayrollStatus.PENDING_APPROVAL) {
+    const canApproveDirectly =
+      actor.role === Role.OWNER && period.status === PayrollStatus.DRAFT;
+
+    if (
+      period.status !== PayrollStatus.PENDING_APPROVAL &&
+      !canApproveDirectly
+    ) {
       throw new ConflictException(
         `Payroll run must be PENDING_APPROVAL before approval (current status: "${period.status}").`,
       );
     }
 
-    if (period.preparedById && period.preparedById === actor.id) {
+    if (
+      actor.role === Role.ACCOUNTANT &&
+      period.preparedById &&
+      period.preparedById === actor.id
+    ) {
       throw new ForbiddenException(
         'Maker-checker violation: you cannot approve a payroll run that you prepared.',
       );

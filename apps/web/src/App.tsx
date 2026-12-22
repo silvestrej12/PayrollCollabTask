@@ -123,8 +123,9 @@ function PageLoadingFallback() {
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
 
-// Set to true to require full-page QR / Refreshing PIN sign-in before entering the app
-const REQUIRE_SIGN_IN = false;
+// Controlled via VITE_DEV_BYPASS=true in apps/web/.env for local dev; defaults to requiring sign-in
+const REQUIRE_SIGN_IN =
+  (import.meta.env.VITE_DEV_BYPASS as string | undefined) !== 'true';
 
 const DEV_BYPASS_SESSION: SignedInSession = {
   accessToken: null,
@@ -250,7 +251,7 @@ export function App() {
     getNavSectionFromLocation(),
   );
   const [adminInitialTab, setAdminInitialTab] = useState<
-    'staff' | 'records' | 'accounts' | 'settings' | 'tools'
+    'staff' | 'records' | 'accounts' | 'settings' | 'tools' | 'history'
   >('staff');
   const [branchScope, setBranchScope] = useState<BranchScope>('ALL');
   const [payrollStatus, setPayrollStatus] = useState<PayrollRunStatus>('DRAFT');
@@ -620,7 +621,10 @@ export function App() {
             </Suspense>
           ) : activeNav === 'settings' ? (
             <Suspense fallback={<PageLoadingFallback />}>
-              <SettingsPage activeRole={activeRole} />
+              <SettingsPage
+                activeRole={activeRole}
+                accessToken={session.accessToken}
+              />
             </Suspense>
           ) : (
             <>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AuditHistoryPanel } from '../components/AuditHistoryPanel';
 import { SignedInSession } from '../components/ClockInOutCard';
 import {
   OFFICIAL_SOURCES_EVENT,
@@ -12,7 +13,13 @@ import { normalizeStaffRole, StaffRole } from '../types/auth';
 const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
 
-export type AdminTab = 'staff' | 'records' | 'accounts' | 'settings' | 'tools';
+export type AdminTab =
+  | 'staff'
+  | 'records'
+  | 'accounts'
+  | 'settings'
+  | 'tools'
+  | 'history';
 
 interface AdminPageProps {
   accessToken: string | null;
@@ -1304,6 +1311,7 @@ export function AdminPage({
               ],
               ['settings', 'Customize Policies'],
               ['tools', 'Corrections & Exceptions'],
+              ['history', 'History & Audit Log'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -1340,6 +1348,11 @@ export function AdminPage({
             Dismiss
           </button>
         </div>
+      )}
+
+      {/* TAB 6: Unified Activity & Audit History */}
+      {activeTab === 'history' && (
+        <AuditHistoryPanel accessToken={adminToken} />
       )}
 
       {/* TAB 1: Active Staff & Live Rotating Attendance QR */}

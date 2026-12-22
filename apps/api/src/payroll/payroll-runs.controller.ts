@@ -62,7 +62,7 @@ export class PayrollRunsController {
   }
 
   @Post(':runId/approve')
-  @Roles(Role.ACCOUNTANT)
+  @Roles(Role.OWNER, Role.ACCOUNTANT)
   approveRun(
     @Req() req: AuthenticatedRequest,
     @Param('runId') runId: string,

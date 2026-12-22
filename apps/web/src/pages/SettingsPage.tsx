@@ -1,27 +1,123 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StaffRole } from '../types/auth';
+
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '/api';
+
+interface PayrollSettingsDto {
+  companyName: string;
+  timezone: string;
+  payrollFrequency: 'SEMI_MONTHLY' | 'MONTHLY' | 'WEEKLY';
+  firstCutoffStartDay: number;
+  firstCutoffEndDay: number;
+  firstPayday: number;
+  secondCutoffStartDay: number;
+  secondCutoffEndDay: number;
+  secondPayday: number;
+  contributionSplitPolicy: 'SPLIT_50_50' | 'END_OF_MONTH_FULL';
+  isRetailServiceUnder10: boolean;
+}
 
 interface SettingsPageProps {
   activeRole: StaffRole;
+  accessToken: string | null;
 }
 
-export function SettingsPage({ activeRole }: SettingsPageProps) {
+export function SettingsPage({ activeRole, accessToken }: SettingsPageProps) {
   const [companyName, setCompanyName] = useState('Paylo Demo Small Business');
-  const [firstCutoff, setFirstCutoff] = useState('26th – 10th (Payday: 15th)');
-  const [secondCutoff, setSecondCutoff] = useState(
-    '11th – 25th (Payday: 30th)',
-  );
+  const [firstCutoffStartDay, setFirstCutoffStartDay] = useState(26);
+  const [firstCutoffEndDay, setFirstCutoffEndDay] = useState(10);
+  const [firstPayday, setFirstPayday] = useState(15);
+  const [secondCutoffStartDay, setSecondCutoffStartDay] = useState(11);
+  const [secondCutoffEndDay, setSecondCutoffEndDay] = useState(25);
+  const [secondPayday, setSecondPayday] = useState(30);
   const [splitPolicy, setSplitPolicy] = useState<
     'SPLIT_50_50' | 'END_OF_MONTH_FULL'
   >('SPLIT_50_50');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const canEdit = activeRole === 'ADMIN';
 
-  const handleSave = (e: React.FormEvent) => {
+  const loadSettings = useCallback(async () => {
+    if (!accessToken) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API_BASE}/settings/payroll`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as PayrollSettingsDto;
+      setCompanyName(data.companyName);
+      setFirstCutoffStartDay(data.firstCutoffStartDay);
+      setFirstCutoffEndDay(data.firstCutoffEndDay);
+      setFirstPayday(data.firstPayday);
+      setSecondCutoffStartDay(data.secondCutoffStartDay);
+      setSecondCutoffEndDay(data.secondCutoffEndDay);
+      setSecondPayday(data.secondPayday);
+      setSplitPolicy(data.contributionSplitPolicy);
+    } catch {
+      setError('Could not load saved settings from the API.');
+    } finally {
+      setLoading(false);
+    }
+  }, [accessToken]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 3000);
+    setError(null);
+    setSaved(false);
+
+    if (!accessToken) {
+      setError('Sign in as Admin to save payroll settings to the database.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const res = await fetch(`${API_BASE}/settings/payroll`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          companyName: companyName.trim(),
+          firstCutoffStartDay,
+          firstCutoffEndDay,
+          firstPayday,
+          secondCutoffStartDay,
+          secondCutoffEndDay,
+          secondPayday,
+          contributionSplitPolicy: splitPolicy,
+        }),
+      });
+
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as {
+          message?: string | string[];
+        } | null;
+        const msg = Array.isArray(body?.message)
+          ? body?.message.join(', ')
+          : body?.message;
+        setError(msg ?? 'Failed to save payroll settings.');
+        return;
+      }
+
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 3500);
+    } catch {
+      setError('Network error — could not save settings.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -45,7 +141,10 @@ export function SettingsPage({ activeRole }: SettingsPageProps) {
           )}
         </div>
 
-        <form onSubmit={handleSave} className="mt-6 grid gap-5 md:grid-cols-2">
+        <form
+          onSubmit={(e) => void handleSave(e)}
+          className="mt-6 grid gap-5 md:grid-cols-2"
+        >
           <div>
             <label
               htmlFor="cfg-company"
@@ -91,53 +190,109 @@ export function SettingsPage({ activeRole }: SettingsPageProps) {
           </div>
 
           <div>
-            <label
-              htmlFor="cfg-cutoff-1"
-              className="block text-base font-bold text-ink"
-            >
-              First semi-monthly cutoff
+            <label className="block text-base font-bold text-ink">
+              First semi-monthly cutoff (Start – End &rarr; Payday)
             </label>
-            <input
-              id="cfg-cutoff-1"
-              type="text"
-              disabled={!canEdit}
-              value={firstCutoff}
-              onChange={(e) => setFirstCutoff(e.target.value)}
-              className="mt-1.5 h-12 w-full rounded-input border border-border bg-bg px-4 text-base text-ink disabled:opacity-60"
-            />
+            <div className="mt-1.5 grid grid-cols-3 gap-2">
+              <input
+                aria-label="First cutoff start day"
+                type="number"
+                min={1}
+                max={31}
+                disabled={!canEdit || loading}
+                value={firstCutoffStartDay}
+                onChange={(e) => setFirstCutoffStartDay(Number(e.target.value))}
+                className="h-12 w-full rounded-input border border-border bg-bg px-3 text-base text-ink disabled:opacity-60"
+              />
+              <input
+                aria-label="First cutoff end day"
+                type="number"
+                min={1}
+                max={31}
+                disabled={!canEdit || loading}
+                value={firstCutoffEndDay}
+                onChange={(e) => setFirstCutoffEndDay(Number(e.target.value))}
+                className="h-12 w-full rounded-input border border-border bg-bg px-3 text-base text-ink disabled:opacity-60"
+              />
+              <input
+                aria-label="First payday"
+                type="number"
+                min={1}
+                max={31}
+                disabled={!canEdit || loading}
+                value={firstPayday}
+                onChange={(e) => setFirstPayday(Number(e.target.value))}
+                className="h-12 w-full rounded-input border border-border bg-bg px-3 text-base text-ink disabled:opacity-60"
+              />
+            </div>
           </div>
 
           <div>
-            <label
-              htmlFor="cfg-cutoff-2"
-              className="block text-base font-bold text-ink"
-            >
-              Second semi-monthly cutoff
+            <label className="block text-base font-bold text-ink">
+              Second semi-monthly cutoff (Start – End &rarr; Payday)
             </label>
-            <input
-              id="cfg-cutoff-2"
-              type="text"
-              disabled={!canEdit}
-              value={secondCutoff}
-              onChange={(e) => setSecondCutoff(e.target.value)}
-              className="mt-1.5 h-12 w-full rounded-input border border-border bg-bg px-4 text-base text-ink disabled:opacity-60"
-            />
+            <div className="mt-1.5 grid grid-cols-3 gap-2">
+              <input
+                aria-label="Second cutoff start day"
+                type="number"
+                min={1}
+                max={31}
+                disabled={!canEdit || loading}
+                value={secondCutoffStartDay}
+                onChange={(e) =>
+                  setSecondCutoffStartDay(Number(e.target.value))
+                }
+                className="h-12 w-full rounded-input border border-border bg-bg px-3 text-base text-ink disabled:opacity-60"
+              />
+              <input
+                aria-label="Second cutoff end day"
+                type="number"
+                min={1}
+                max={31}
+                disabled={!canEdit || loading}
+                value={secondCutoffEndDay}
+                onChange={(e) => setSecondCutoffEndDay(Number(e.target.value))}
+                className="h-12 w-full rounded-input border border-border bg-bg px-3 text-base text-ink disabled:opacity-60"
+              />
+              <input
+                aria-label="Second payday"
+                type="number"
+                min={1}
+                max={31}
+                disabled={!canEdit || loading}
+                value={secondPayday}
+                onChange={(e) => setSecondPayday(Number(e.target.value))}
+                className="h-12 w-full rounded-input border border-border bg-bg px-3 text-base text-ink disabled:opacity-60"
+              />
+            </div>
           </div>
+
+          {error && (
+            <p
+              role="alert"
+              className="rounded-input bg-error-bg px-4 py-3 text-sm font-semibold text-error-fg md:col-span-2"
+            >
+              {error}
+            </p>
+          )}
 
           {canEdit && (
             <div className="flex items-center justify-between gap-4 md:col-span-2">
               {saved ? (
                 <span className="text-base font-bold text-paid-fg">
-                  Settings saved (changes recorded in Audit Log).
+                  Settings saved to database (recorded in Audit Log).
                 </span>
               ) : (
-                <span />
+                <span className="text-xs text-muted">
+                  {loading ? 'Loading saved settings...' : ''}
+                </span>
               )}
               <button
                 type="submit"
-                className="h-12 rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-95"
+                disabled={saving || loading}
+                className="h-12 rounded-btn bg-violet px-6 text-base font-extrabold text-violet-ink transition hover:brightness-95 disabled:opacity-60"
               >
-                Save settings
+                {saving ? 'Saving...' : 'Save settings'}
               </button>
             </div>
           )}
