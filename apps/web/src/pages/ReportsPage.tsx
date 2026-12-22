@@ -48,27 +48,26 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
   const [exportedReport, setExportedReport] = useState<string | null>(null);
 
   const isEmployee = activeRole === 'EMPLOYEE';
-  const isBranchManager = activeRole === 'BRANCH_MANAGER';
 
   const totalDebits = JOURNAL_LINES.reduce((sum, l) => sum + l.debit, 0);
   const totalCredits = JOURNAL_LINES.reduce((sum, l) => sum + l.credit, 0);
 
   if (isEmployee) {
     return (
-      <section className="rounded-card border border-border bg-surface p-8 shadow-paylo">
-        <h2 className="text-xl font-bold text-ink">Personal tax certificate</h2>
-        <p className="mt-2 text-base text-muted">
+      <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+        <h2 className="text-xl font-bold text-slate-800">
+          Personal tax certificate
+        </h2>
+        <p className="mt-2 text-base text-slate-500">
           Company-wide financial reports and journal entries are restricted to
-          Owner, Accountant, and Payroll Officer roles. Your personal BIR Form
-          2316 and annual summary will appear here at year-end.
+          Admin accounts. Your personal BIR Form 2316 and annual summary will
+          appear here at year-end.
         </p>
       </section>
     );
   }
 
-  const visibleBranches = isBranchManager
-    ? BRANCH_SUMMARIES.filter((b) => b.branch.startsWith('Main Branch'))
-    : BRANCH_SUMMARIES;
+  const visibleBranches = BRANCH_SUMMARIES;
 
   return (
     <div className="space-y-7">
@@ -108,7 +107,9 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
                 <th className="px-4 py-3.5 text-right">Headcount</th>
                 <th className="px-4 py-3.5 text-right">Gross salaries</th>
                 <th className="px-4 py-3.5 text-right">Employer shares</th>
-                <th className="px-6 py-3.5 text-right">Net salaries payable</th>
+                <th className="px-6 py-3.5 text-right text-green-500">
+                  Net salaries payable
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border text-base">
@@ -124,7 +125,7 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
                   <td className="px-4 py-4 text-right tabular-nums text-muted">
                     ₱{row.employerContrib.toLocaleString('en-PH', { minimumFractionDigits: 2 })}
                   </td>
-                  <td className="px-6 py-4 text-right font-bold tabular-nums text-ink">
+                  <td className="px-6 py-4 text-right font-bold tabular-nums text-green-500">
                     ₱{row.netPay.toLocaleString('en-PH', { minimumFractionDigits: 2 })}
                   </td>
                 </tr>
@@ -135,8 +136,7 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
       </section>
 
       {/* Auto-Generated Double-Entry Journal Entry */}
-      {!isBranchManager && (
-        <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
+      <section className="overflow-hidden rounded-card border border-border bg-surface shadow-paylo">
           <div className="flex flex-wrap items-center justify-between gap-4 p-6">
             <div>
               <h2 className="text-xl font-bold text-ink">
@@ -197,12 +197,10 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
               </tbody>
             </table>
           </div>
-        </section>
-      )}
+      </section>
 
       {/* Government & BIR Report Exports */}
-      {!isBranchManager && (
-        <section className="grid gap-5 md:grid-cols-3">
+      <section className="grid gap-5 md:grid-cols-3">
           {[
             {
               title: 'BIR Form 1601-C',
@@ -234,8 +232,7 @@ export function ReportsPage({ activeRole }: ReportsPageProps) {
               </button>
             </div>
           ))}
-        </section>
-      )}
+      </section>
     </div>
   );
 }

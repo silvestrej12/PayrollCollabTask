@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AttendanceQrSvg, PayloLogo } from '../assets/svg';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { AttendanceLogItem, StaffRole } from '../types/auth';
+import {
+  AttendanceLogItem,
+  normalizeStaffRole,
+  StaffRole,
+} from '../types/auth';
 
 export interface SignedInSession {
   accessToken: string | null;
@@ -253,7 +257,7 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
           Boolean(data.attendance?.isTimedIn),
           {
             email: data.user?.email,
-            role: data.user?.role,
+            role: normalizeStaffRole(data.user?.role),
             timeIn: data.attendance?.timeIn ?? null,
           },
         );
@@ -549,9 +553,8 @@ export function ClockInOutCard({ onSignedIn }: SignInPageProps) {
           </form>
 
           <p className="mt-8 text-base leading-relaxed text-muted">
-            All five staff roles (Owner, Accountant, Payroll Officer, Branch
-            Manager, and Employee) use this shift sign-in. Accounts and QR
-            challenges are backed by Supabase PostgreSQL with Row Level
+            Both Admin and Employee accounts use this shift sign-in. Accounts
+            and QR challenges are backed by Supabase PostgreSQL with Row Level
             Security.
           </p>
         </div>

@@ -1,54 +1,34 @@
 :root {
-  /* Brand */
-  --navy: #0B2A6F;
-  --blue: #1D4ED8;
-  --violet: #B9A7FF;          /* accent */
-  --violet-strong: #8B5CF6;   /* graphics, current bar */
-  --violet-ink: #1B1146;      /* text on --violet */
-  --violet-50: #F3F0FF;
-  --violet-100: #EDE9FE;
-  --violet-700: #5B21B6;
+  /* Brand (Deep Navy Sidebar + Royal Blue Actions) */
+  --navy: #0d356b;            /* sidebar & deep structure */
+  --blue: #1d70d6;            /* primary button & active nav */
+  --violet: #1d70d6;          /* unified primary CTA */
+  --violet-strong: #0e529d;   /* net pay & strong blue highlight */
+  --violet-ink: #ffffff;      /* white text on primary CTA */
+  --violet-50: #eef5fc;       /* ice blue tint */
+  --violet-100: #dbeafe;      /* soft blue tint */
+  --violet-700: #0e529d;      /* deep blue text */
 
-  /* Neutrals */
-  --bg: #F4F7FC;
-  --surface: #FFFFFF;
-  --border: #DCE4F2;
-  --ink: #0F1B33;
-  --muted: #4B5B7A;
+  /* Neutrals (Ice-Blue SaaS Canvas) */
+  --bg: #eff5fb;              /* main canvas */
+  --surface: #ffffff;         /* white panels & cards */
+  --border: #dce6f2;          /* soft blue-slate border */
+  --ink: #0f2544;             /* primary navy-ink text */
+  --muted: #5b708b;           /* secondary slate text */
 
-  /* Status */
-  --paid-bg: #E6EEFF;
-  --paid-fg: #1D4ED8;
-  --pend-bg: #EDE9FE;
-  --pend-fg: #5B21B6;
-  --error-bg: #FEE4E2;
-  --error-fg: #B42318;
-  --success-fg: #047857;
-  --warning-fg: #B45309;
+  /* Semantic Status */
+  --paid-bg: #dcfce7;
+  --paid-fg: #15803d;
+  --pend-bg: #fef3c7;
+  --pend-fg: #92400e;
+  --error-bg: #fee2e2;
+  --error-fg: #b91c1c;
+  --success-fg: #15803d;
+  --warning-fg: #92400e;
 
-  /* Shape */
+  /* Shape & Elevation */
   --radius-card: 16px;
-  --radius-btn: 12px;
+  --radius-btn: 10px;
   --radius-input: 10px;
-  --shadow: 0 1px 2px rgba(11, 42, 111, 0.06), 0 4px 16px rgba(11, 42, 111, 0.04);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --blue: #60A5FA;
-    --violet-strong: #A78BFA;
-    --bg: #0A1630;
-    --surface: #112248;
-    --border: #22345F;
-    --ink: #EAF0FF;
-    --muted: #9FB0D3;
-    --paid-bg: #1B3270;
-    --paid-fg: #A9C3FF;
-    --pend-bg: #2A2160;
-    --pend-fg: #D4C9FF;
-    --error-bg: #3D1820;
-    --error-fg: #FCA5A5;
-    --success-fg: #34D399;
-    --warning-fg: #FBBF24;
-  }
+  --shadow: 0 1px 2px rgba(13, 53, 107, 0.05), 0 4px 14px rgba(13, 53, 107, 0.03);
 }

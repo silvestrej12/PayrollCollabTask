@@ -51,8 +51,8 @@ const INITIAL_STAFF: StaffMember[] = [
     id: 'u-1',
     employeeCode: 'EMP-001',
     name: 'Maria Clara Santos',
-    email: 'owner@paylo.ph',
-    role: 'OWNER',
+    email: 'admin@paylo.ph',
+    role: 'ADMIN',
     branchId: 'br-main',
     branchName: 'Main Branch — Consolacion',
     dailyRate: 1818.18,
@@ -63,8 +63,8 @@ const INITIAL_STAFF: StaffMember[] = [
     id: 'u-2',
     employeeCode: 'EMP-002',
     name: 'Elena Navarro',
-    email: 'accountant@paylo.ph',
-    role: 'ACCOUNTANT',
+    email: 'elena.navarro@paylo.ph',
+    role: 'ADMIN',
     branchId: 'br-main',
     branchName: 'Main Branch — Consolacion',
     dailyRate: 1500.0,
@@ -75,8 +75,8 @@ const INITIAL_STAFF: StaffMember[] = [
     id: 'u-3',
     employeeCode: 'EMP-003',
     name: 'Marco Villanueva',
-    email: 'payroll@paylo.ph',
-    role: 'PAYROLL_OFFICER',
+    email: 'marco.villanueva@paylo.ph',
+    role: 'EMPLOYEE',
     branchId: 'br-main',
     branchName: 'Main Branch — Consolacion',
     dailyRate: 1050.0,
@@ -87,8 +87,8 @@ const INITIAL_STAFF: StaffMember[] = [
     id: 'u-4',
     employeeCode: 'EMP-004',
     name: 'Liza Mendoza',
-    email: 'manager.main@paylo.ph',
-    role: 'BRANCH_MANAGER',
+    email: 'liza.mendoza@paylo.ph',
+    role: 'EMPLOYEE',
     branchId: 'br-main',
     branchName: 'Main Branch — Consolacion',
     dailyRate: 920.0,
@@ -145,8 +145,8 @@ export function PeoplePage({
   const [newDailyRate, setNewDailyRate] = useState('582');
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const canManageStaff = activeRole === 'OWNER';
-  const isBranchScoped = activeRole === 'BRANCH_MANAGER';
+  const canManageStaff = activeRole === 'ADMIN';
+  const isBranchScoped = false;
   const isSelfOnly = activeRole === 'EMPLOYEE';
 
   const visibleStaff = useMemo(() => {
@@ -379,15 +379,7 @@ export function PeoplePage({
                 onChange={(e) => setNewRole(e.target.value as StaffRole)}
                 className="mt-1.5 h-12 w-full rounded-input border border-border bg-surface px-4 text-base text-ink"
               >
-                {(
-                  [
-                    'OWNER',
-                    'ACCOUNTANT',
-                    'PAYROLL_OFFICER',
-                    'BRANCH_MANAGER',
-                    'EMPLOYEE',
-                  ] as StaffRole[]
-                ).map((role) => (
+                {(['ADMIN', 'EMPLOYEE'] as StaffRole[]).map((role) => (
                   <option key={role} value={role}>
                     {STAFF_ROLE_LABELS[role]}
                   </option>
