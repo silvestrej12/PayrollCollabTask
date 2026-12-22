@@ -1264,7 +1264,7 @@ export function AdminPage({
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-navy/35 px-4 backdrop-blur-[2px]"
+          className="!mt-0 fixed inset-0 z-50 flex items-center justify-center bg-navy/35 px-4 backdrop-blur-[2px]"
         >
           <div className="flex items-center gap-4 rounded-card border border-border bg-surface px-7 py-5 shadow-paylo">
             <SpinnerIcon className="h-6 w-6 shrink-0 text-royal" />
@@ -2783,11 +2783,11 @@ export function AdminPage({
           aria-modal="true"
           aria-labelledby="delete-account-modal-title"
           onClick={() => setDeleteTarget(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-sm"
+          className="!mt-0 fixed inset-0 z-50 flex items-center justify-center bg-[#0f2544]/60 px-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-card border border-border bg-surface p-6 shadow-2xl"
+            className="w-[95vw] max-w-lg rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-2xl"
           >
             <h3
               id="delete-account-modal-title"
@@ -2832,11 +2832,11 @@ export function AdminPage({
           aria-modal="true"
           aria-labelledby="admin-time-edit-title"
           onClick={() => setEditTarget(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 backdrop-blur-sm"
+          className="!mt-0 fixed inset-0 z-50 flex items-center justify-center bg-[#0f2544]/60 px-4 backdrop-blur-sm"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-card border border-border bg-surface p-6 shadow-2xl"
+            className="max-h-[92vh] w-[95vw] max-w-2xl overflow-y-auto rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-2xl sm:p-7"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

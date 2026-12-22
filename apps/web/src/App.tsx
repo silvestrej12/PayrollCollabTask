@@ -1000,9 +1000,9 @@ export function App() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="logout-prompt-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f2544]/55 px-4 backdrop-blur-sm"
+          className="!mt-0 fixed inset-0 z-50 flex items-center justify-center bg-[#0f2544]/55 px-4 backdrop-blur-sm"
         >
-          <div className="w-full max-w-md rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-2xl">
+          <div className="w-[95vw] max-w-lg rounded-2xl border border-[#dce6f2] bg-white p-6 shadow-2xl">
             <h2
               id="logout-prompt-title"
               className="text-lg font-extrabold text-[#0f2544]"
